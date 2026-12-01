@@ -63,7 +63,7 @@ function defaultState() {
     gbmCashBase: 0,   // saldo líquido base en GBM
     fx: 17.42,
     fxd: '2026-09-29',
-    stocks: [],       // [{id, t, c, p, lots:[{q,b,d,paid,px?,fee?,feePct?,feeIva?}]  b = precio con comisión, px = precio de mercado, sales:[{id,q,price,avg,d,mxn,gain,liquid,fee,feePct,feeIva}]}]
+    stocks: [],       // [{id, t, c, p, lots:[{q,b,d,paid,px?,qIn?,fee?,feePct?,feeIva?}]  q = títulos recibidos (ya sin comisión), qIn = títulos capturados, b = precio promedio con comisión, px = precio de mercado, sales:[{id,q,price,avg,d,mxn,gain,liquid,fee,feePct,feeIva}], adj?:[{id,d,q0,q1,c0,c1}] ajustes para cuadrar con GBM}]
     dividends: [],    // [{id, stockId, t, c, a, mxn, d}]
     snaps: [],        // [{d, t}]
     invoices: [],     // [{id, client, concept, a, issued, due, acct, cat, status, paidDate, txRef}]
@@ -1781,6 +1781,7 @@ function stockCardHtml(s) {
       <div class="stock-actions">
         <button class="mini-btn" onclick="openStockModal('${s.c}', '${s.id}')">＋ Compra</button>
         ${!closed ? `<button class="mini-btn" onclick="openSellModal('${s.id}')">− Vender</button>` : ''}
+${!closed ? `<button class="mini-btn" onclick="openAdjustModal('${s.id}')">✏️ Ajustar</button>` : ''}
         <button class="mini-btn" onclick="openDividendModal('${s.id}')">💰 Dividendo</button>
         ${link ? `<a class="mini-btn" href="${esc(link)}" target="_blank" rel="noopener">🔎 Ver en Stocks App</a>` : ''}
         <button class="mini-btn" onclick="toggleStockHistory('${s.id}')">${open ? '▲ Ocultar historial' : '▼ Historial'}</button>
@@ -1794,7 +1795,7 @@ function stockCardHtml(s) {
             <tbody>
               ${s.lots.length === 0 ? `<tr><td colspan="5">Sin compras abiertas.</td></tr>` : s.lots.map((l, i) => `
                 <tr>
-                  <td>${l.d ? fmtDate(l.d) : '—'}</td><td>${fmtQty(l.q)}</td><td>${fmtCur(l.b, s.c)}${num(l.fee) ? `<span class="sale-fee">incl. com. ${fmtCur(l.fee, s.c)}</span>` : ''}</td><td>${num(l.paid) ? fmtMxn(l.paid) : '—'}</td>
+                  <td>${l.d ? fmtDate(l.d) : '—'}</td><td>${fmtQty(l.q)}</td><td>${fmtCur(l.b, s.c)}${num(l.fee) ? `<span class="sale-fee">com. ${fmtCur(l.fee, s.c)}</span>` : ''}</td><td>${num(l.paid) ? fmtMxn(l.paid) : '—'}</td>
                   <td style="text-align:right; white-space:nowrap;">
                     <button class="tx-edit-btn" onclick="openStockModal('${s.c}', '${s.id}', ${i})" aria-label="Editar compra">✏️</button>
                     <button class="tx-del-btn" onclick="deleteLot('${s.id}', ${i})" aria-label="Eliminar compra">✕</button>
@@ -1802,6 +1803,18 @@ function stockCardHtml(s) {
                 </tr>`).join('')}
             </tbody>
           </table>
+          ${(s.adj || []).length ? `
+            <table class="history-table">
+              <thead><tr><th>Ajuste</th><th>Títulos</th><th>Costo total</th></tr></thead>
+              <tbody>
+                ${s.adj.map(a => `
+                  <tr>
+                    <td>${fmtDate(a.d)}</td>
+                    <td>${fmtQty(a.q0)} → <b>${fmtQty(a.q1)}</b></td>
+                    <td>${fmtCur(a.c0, s.c)} → <b>${fmtCur(a.c1, s.c)}</b></td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>` : ''}
           ${s.sales.length ? `
             <table class="history-table">
               <thead><tr><th>Venta</th><th>Títulos</th><th>Precio</th><th>Ganancia</th><th></th></tr></thead>
@@ -2663,13 +2676,14 @@ function updateBuySummary() {
   if (!(q > 0) || !(price > 0)) { box.innerHTML = ''; return; }
   const gross = q * price;
   const fee = tradeFee(gross, $('stockFeePct').value, $('stockFeeIva').checked);
-  const total = gross + fee;
-  const mxnNote = cur === 'USD' ? ` <span class="sell-summary-mxn">≈ ${fmtMxn(total * fxMult(cur))}</span>` : '';
+  const net = gross - fee;
+  const qNet = q * net / gross;
+  const mxnNote = cur === 'USD' ? ` <span class="sell-summary-mxn">≈ ${fmtMxn(gross * fxMult(cur))}</span>` : '';
   box.innerHTML = `
-    <div><span>Monto de la compra</span><span>${fmtCur(gross, cur)}</span></div>
-    <div><span>Comisión${$('stockFeeIva').checked ? ' + IVA' : ''}</span><span>+ ${fmtCur(fee, cur)}</span></div>
-    <div class="sell-summary-net"><span>Total a pagar</span><span>${fmtCur(total, cur)}${mxnNote}</span></div>
-    <div><span>Precio por título con comisión</span><span>${fmtCur(total / q, cur)}</span></div>`;
+    <div><span>Monto pagado</span><span>${fmtCur(gross, cur)}${mxnNote}</span></div>
+    <div><span>Comisión${$('stockFeeIva').checked ? ' + IVA' : ''}</span><span>− ${fmtCur(fee, cur)}</span></div>
+    <div class="sell-summary-net"><span>Invertido en acciones</span><span>${fmtCur(net, cur)}</span></div>
+    <div><span>Títulos recibidos</span><span>${fmtQty(qNet)}</span></div>`;
 }
 function openStockModal(currency = 'USD', stockId = null, lotIdx = null) {
   const s = stockId ? S.stocks.find(x => x.id === stockId) : null;
@@ -2681,7 +2695,7 @@ function openStockModal(currency = 'USD', stockId = null, lotIdx = null) {
   $('stockCurrency').disabled = !!s;
   $('stockTicker').value = s ? s.t : '';
   $('stockTicker').readOnly = !!s && !editingLot;
-  $('stockShares').value = lot ? lot.q : '';
+  $('stockShares').value = lot ? (lot.qIn ?? lot.q) : '';
   // Al editar, mostrar el precio de mercado (sin comisión) y la comisión que se usó
   $('stockBuyPrice').value = lot ? (lot.px ?? lot.b) : '';
   $('stockFeePct').value = lot ? num(lot.feePct) : (S.settings.buyFeePct ?? 0.25);
@@ -2705,9 +2719,13 @@ function handleSaveStock(e) {
   const feePct = Math.max(0, num($('stockFeePct').value));
   const feeIva = $('stockFeeIva').checked;
   const fee = tradeFee(q * px, feePct, feeIva);
-  const b = (q * px + fee) / q;   // la comisión se suma al costo (precio promedio)
-  const paid = $('stockPayLiquid').checked ? round2((q * px + fee) * fxMult(cur)) : 0;
-  const lot = { q, b, d, paid, px, fee, feePct, feeIva };
+  // La comisión se resta del monto pagado: recibes menos títulos por el mismo dinero.
+  // Precio promedio = monto pagado / títulos recibidos.
+  const gross = q * px;
+  const qNet = q * (gross - fee) / gross;
+  const b = gross / qNet;
+  const paid = $('stockPayLiquid').checked ? round2(gross * fxMult(cur)) : 0;
+  const lot = { q: qNet, b, d, paid, px, qIn: q, fee, feePct, feeIva };
   const editId = $('stockEditId').value;
   const lotIdx = $('stockEditLot').value;
 
@@ -2755,6 +2773,73 @@ function deleteLot(id, idx) {
   const s = S.stocks.find(x => x.id === id);
   if (!s) return;
   withUndo('🗑️ Compra eliminada', () => { s.lots.splice(idx, 1); });
+}
+
+// ---------- Ajustar posición (cuadrar con GBM) ----------
+// Corrige títulos y costo de toda la posición sin editar cada compra: escala los lotes
+// en proporción (conservan fecha y lo pagado del saldo líquido) y guarda un registro en s.adj.
+function openAdjustModal(id) {
+  const s = S.stocks.find(x => x.id === id);
+  if (!s) return;
+  const q = stockQty(s), cost = stockCost(s);
+  $('adjustStockId').value = id;
+  $('adjustModalTitle').textContent = `✏️ Ajustar ${s.t}`;
+  $('adjustAvgLabel').textContent = `Precio promedio (${s.c})`;
+  $('adjustCostLabel').textContent = `Costo total (${s.c})`;
+  $('adjustShares').value = +q.toFixed(6);
+  $('adjustAvg').value = q > 0 ? +(cost / q).toFixed(4) : '';
+  $('adjustCost').value = +cost.toFixed(2);
+  updateAdjustSummary();
+  openModal('adjustModal', 'adjustShares');
+}
+function updateAdjustSummary(changed) {
+  const box = $('adjustSummary');
+  const s = S.stocks.find(x => x.id === $('adjustStockId').value);
+  if (!s || !box) return;
+  const q = parseFloat($('adjustShares').value);
+  let avg = parseFloat($('adjustAvg').value), cost = parseFloat($('adjustCost').value);
+  if (q > 0) {
+    if (changed === 'avg' && avg >= 0) { cost = q * avg; $('adjustCost').value = +cost.toFixed(2); }
+    else if ((changed === 'cost' || changed === 'q') && cost >= 0) { avg = cost / q; $('adjustAvg').value = +avg.toFixed(4); }
+  }
+  if (!(q > 0) || !(cost >= 0)) { box.innerHTML = ''; return; }
+  const q0 = stockQty(s), c0 = stockCost(s);
+  const dq = q - q0, dc = cost - c0;
+  const sign = n => (n > 0 ? '+' : n < 0 ? '−' : '');
+  box.innerHTML = `
+    <div><span>Títulos</span><span>${fmtQty(q0)} → ${fmtQty(q)}${Math.abs(dq) > 1e-9 ? ` (${sign(dq)}${fmtQty(Math.abs(dq))})` : ''}</span></div>
+    <div><span>Precio promedio</span><span>${fmtCur(q0 > 0 ? c0 / q0 : 0, s.c)} → ${fmtCur(cost / q, s.c)}</span></div>
+    <div><span>Costo total</span><span>${fmtCur(c0, s.c)} → ${fmtCur(cost, s.c)}${Math.abs(dc) >= 0.005 ? ` (${sign(dc)}${fmtCur(Math.abs(dc), s.c)})` : ''}</span></div>
+    <div class="sell-summary-net"><span>Valor de mercado</span><span>${fmtCur(q * num(s.p), s.c)}</span></div>`;
+}
+function handleSaveAdjust(e) {
+  e.preventDefault();
+  const s = S.stocks.find(x => x.id === $('adjustStockId').value);
+  if (!s) return;
+  const q1 = parseFloat($('adjustShares').value);
+  let c1 = parseFloat($('adjustCost').value);
+  if (!(q1 > 0) || !(c1 >= 0)) return;
+  const q0 = stockQty(s), c0 = stockCost(s);
+  if (Math.abs(c1 - c0) < 0.005) c1 = c0;   // el campo muestra 2 decimales: no mover el costo por redondeo
+  if (Math.abs(q1 - q0) < 1e-9 && Math.abs(c1 - c0) < 0.005) { closeModal('adjustModal'); toast('Sin cambios'); return; }
+  closeModal('adjustModal');
+  withUndo(`✏️ ${s.t} ajustada: ${fmtQty(q1)} títulos`, () => {
+    if (q0 > 0 && c0 > 0) {
+      const k = q1 / q0, r = c1 / c0;   // factor de títulos y de costo
+      s.lots.forEach(l => {
+        l.q = num(l.q) * k;
+        l.b = num(l.b) * r / k;
+        if (l.qIn != null) l.qIn = num(l.qIn) * k;
+        if (l.px != null) l.px = num(l.px) * r / k;
+      });
+    } else {
+      const first = s.lots.map(l => l.d).filter(Boolean).sort()[0] || today();
+      const paid = s.lots.reduce((a, l) => a + num(l.paid), 0);
+      s.lots = [{ q: q1, b: c1 / q1, d: first, paid }];
+    }
+    if (!Array.isArray(s.adj)) s.adj = [];
+    s.adj.push({ id: uid(), d: today(), q0, q1, c0: round2(c0), c1: round2(c1) });
+  });
 }
 
 function openSellModal(id) {
