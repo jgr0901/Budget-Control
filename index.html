@@ -235,11 +235,11 @@
       <div class="form-row-2">
         <div class="form-group">
           <label class="form-label" for="stockShares">Títulos</label>
-          <input type="number" inputmode="decimal" id="stockShares" class="input-field" step="any" min="0.000001" placeholder="Ej. 10" required>
+          <input type="number" inputmode="decimal" id="stockShares" class="input-field" step="any" min="0.000001" placeholder="Ej. 10" required oninput="updateBuySummary()">
         </div>
         <div class="form-group">
           <label class="form-label" for="stockBuyPrice" id="stockBuyPriceLabel">Precio (USD)</label>
-          <input type="number" inputmode="decimal" id="stockBuyPrice" class="input-field" step="any" min="0.0001" placeholder="Ej. 185.50" required>
+          <input type="number" inputmode="decimal" id="stockBuyPrice" class="input-field" step="any" min="0.0001" placeholder="Ej. 185.50" required oninput="updateBuySummary()">
         </div>
       </div>
 
@@ -248,9 +248,20 @@
         <input type="date" id="stockDate" class="input-field" required>
       </div>
 
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="stockFeePct">Comisión (%)</label>
+          <input type="number" inputmode="decimal" id="stockFeePct" class="input-field" step="any" min="0" max="100" value="0.25" oninput="updateBuySummary()">
+        </div>
+        <div class="form-group sell-iva-group">
+          <label class="checkbox-row"><input type="checkbox" id="stockFeeIva" onchange="updateBuySummary()"> <span>Sumar IVA (16%) a la comisión</span></label>
+        </div>
+      </div>
+      <div class="sell-summary" id="buySummary"></div>
+
       <div class="form-group">
         <label class="checkbox-row"><input type="checkbox" id="stockPayLiquid"> <span>Pagar con el saldo líquido de GBM</span></label>
-        <span class="form-hint">Descuenta el costo de la compra del efectivo disponible en tu cuenta GBM.</span>
+        <span class="form-hint">Descuenta el costo de la compra (con comisión) del efectivo disponible en tu cuenta GBM.</span>
       </div>
 
       <button type="submit" class="btn-submit" id="stockSubmitBtn">Guardar en Portafolio</button>
