@@ -1924,3 +1924,18 @@ a.mini-btn { display: inline-block; text-decoration: none; }
   /* Los avisos van arriba del botón flotante */
   .toast-wrap { bottom: calc(146px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* Desbloquear con Face ID */
+.btn-faceid {
+  width: 100%;
+  margin: 2px 0 10px;
+  padding: 13px;
+  border-radius: 16px;
+  border: 1px solid var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}

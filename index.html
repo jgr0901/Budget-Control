@@ -736,6 +736,36 @@
   </div>
 </div>
 
+<!-- Modal: Activar Face ID -->
+<div class="modal-overlay" id="faceIdModal" onclick="closeModalOnBg(event,'faceIdModal')">
+  <div class="modal-content" style="max-width:420px;" role="dialog" aria-modal="true" aria-labelledby="faceIdModalTitle">
+    <div class="modal-header">
+      <div class="modal-title" id="faceIdModalTitle">🙂 Activar Face ID</div>
+      <button class="modal-close" onclick="closeModal('faceIdModal')" aria-label="Cerrar">✕</button>
+    </div>
+    <form id="faceIdStep1" onsubmit="handleFaceIdPass(event)">
+      <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:12px;">Escribe tu contraseña una vez. Se guardará cifrada en este dispositivo y solo Face ID podrá abrirla. Nunca se sube a la nube.</p>
+      <div class="form-group">
+        <div class="password-input-wrap">
+          <label for="faceIdPass" class="hidden">Contraseña</label>
+          <input type="password" id="faceIdPass" class="password-input" placeholder="Contraseña" autocomplete="current-password" required>
+          <button type="button" class="toggle-pass-btn" onclick="togglePassVisibility('faceIdPass', this)" aria-label="Ver u ocultar">👁️</button>
+        </div>
+      </div>
+      <button type="submit" class="btn-submit">Continuar</button>
+    </form>
+    <div id="faceIdStep2" class="hidden">
+      <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:12px;">Ahora el iPhone te pedirá Face ID para crear una llave de acceso (passkey) de Budget Control. Se guarda en tu llavero.</p>
+      <button type="button" class="btn-submit" onclick="faceIdCreate()">🙂 Crear con Face ID</button>
+    </div>
+    <div id="faceIdStep3" class="hidden">
+      <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:12px;">Listo. Un último paso: confirma con Face ID para terminar de activarlo.</p>
+      <button type="button" class="btn-submit" onclick="faceIdConfirm()">🙂 Confirmar con Face ID</button>
+    </div>
+    <div id="faceIdMsg" class="lock-error-msg" role="alert" style="margin-top:10px;"></div>
+  </div>
+</div>
+
 <!-- Modal: Versiones anteriores en la nube -->
 <div class="modal-overlay" id="historyModal" onclick="closeModalOnBg(event,'historyModal')">
   <div class="modal-content" style="max-width:460px;" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
@@ -751,6 +781,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
 <script src="cloud-config.js"></script>
 <script src="app.js"></script>
+<script src="faceid.js"></script>
 <script src="cloud.js"></script>
 </body>
 </html>
