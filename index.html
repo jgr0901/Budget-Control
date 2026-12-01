@@ -312,6 +312,37 @@
   </div>
 </div>
 
+<!-- Modal: Ajustar posición (cuadrar con GBM) -->
+<div class="modal-overlay" id="adjustModal" onclick="closeModalOnBg(event, 'adjustModal')">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="adjustModalTitle">
+    <div class="modal-header">
+      <div class="modal-title" id="adjustModalTitle">✏️ Ajustar posición</div>
+      <button class="modal-close" onclick="closeModal('adjustModal')" aria-label="Cerrar">✕</button>
+    </div>
+    <form id="adjustForm" onsubmit="handleSaveAdjust(event)">
+      <input type="hidden" id="adjustStockId" value="">
+      <p class="form-hint" style="margin:0 0 12px;">Escribe los números que ves en GBM. Se corrige la posición completa sin tocar el saldo líquido, y el ajuste queda en el historial.</p>
+      <div class="form-group">
+        <label class="form-label" for="adjustShares">Títulos (como en GBM)</label>
+        <input type="number" inputmode="decimal" id="adjustShares" class="input-field" step="any" min="0.000001" required oninput="updateAdjustSummary('q')">
+        <span class="form-hint">Si solo cambias los títulos, el costo total se queda igual y se recalcula el precio promedio.</span>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="adjustAvg" id="adjustAvgLabel">Precio promedio</label>
+          <input type="number" inputmode="decimal" id="adjustAvg" class="input-field" step="any" min="0" required oninput="updateAdjustSummary('avg')">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="adjustCost" id="adjustCostLabel">Costo total</label>
+          <input type="number" inputmode="decimal" id="adjustCost" class="input-field" step="any" min="0" required oninput="updateAdjustSummary('cost')">
+        </div>
+      </div>
+      <div class="sell-summary" id="adjustSummary"></div>
+      <button type="submit" class="btn-submit">Guardar ajuste</button>
+    </form>
+  </div>
+</div>
+
 <!-- Modal: Dividendo -->
 <div class="modal-overlay" id="dividendModal" onclick="closeModalOnBg(event, 'dividendModal')">
   <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="divModalTitle">
