@@ -63,7 +63,7 @@ function defaultState() {
     gbmCashBase: 0,   // saldo líquido base en GBM
     fx: 17.42,
     fxd: '2026-09-29',
-    stocks: [],       // [{id, t, c, p, lots:[{q,b,d,paid}], sales:[{id,q,price,avg,d,mxn,gain,liquid}]}]
+    stocks: [],       // [{id, t, c, p, lots:[{q,b,d,paid}], sales:[{id,q,price,avg,d,mxn,gain,liquid,fee,feePct,feeIva}]}]
     dividends: [],    // [{id, stockId, t, c, a, mxn, d}]
     snaps: [],        // [{d, t}]
     invoices: [],     // [{id, client, concept, a, issued, due, acct, cat, status, paidDate, txRef}]
@@ -77,7 +77,9 @@ function defaultState() {
       autoLockMin: 5,
       lockOnHide: false,
       autoFx: true,
-      stocksKey: ''     // clave de Stocks App para mandarle las acciones de GBM
+      stocksKey: '',    // clave de Stocks App para mandarle las acciones de GBM
+      sellFeePct: 0.25, // comisión por venta en GBM (%), editable en el modal de venta
+      sellFeeIva: false // sumar IVA a la comisión
     }
   };
 }
@@ -1805,7 +1807,7 @@ function stockCardHtml(s) {
                 ${s.sales.map(x => `
                   <tr>
                     <td>${fmtDate(x.d)}</td><td>${fmtQty(x.q)}</td><td>${fmtCur(x.price, s.c)}</td>
-                    <td style="color:${num(x.gain) >= 0 ? 'var(--income)' : 'var(--expense)'};">${fmtCur(x.gain, s.c)}</td>
+                    <td style="color:${num(x.gain) >= 0 ? 'var(--income)' : 'var(--expense)'};">${fmtCur(x.gain, s.c)}${num(x.fee) ? `<span class="sale-fee">com. ${fmtCur(x.fee, s.c)}</span>` : ''}</td>
                     <td style="text-align:right;"><button class="tx-del-btn" onclick="deleteSale('${s.id}', '${x.id}')" aria-label="Deshacer venta">✕</button></td>
                   </tr>`).join('')}
               </tbody>
@@ -2738,7 +2740,34 @@ function openSellModal(id) {
   $('sellPrice').value = num(s.p) || '';
   $('sellDate').value = today();
   $('sellToLiquid').checked = true;
+  // Comisión: por defecto 0.25% (GBM); se recuerda la última que usaste
+  $('sellFeePct').value = S.settings.sellFeePct ?? 0.25;
+  $('sellFeeIva').checked = !!S.settings.sellFeeIva;
+  updateSellSummary();
   openModal('sellModal', 'sellShares');
+}
+const IVA_RATE = 0.16;
+// Comisión total (en la moneda de la acción) sobre el monto bruto de la venta
+function sellFee(gross, pct, iva) {
+  const p = Math.max(0, num(pct));
+  return round2(gross * p / 100 * (iva ? 1 + IVA_RATE : 1));
+}
+function updateSellSummary() {
+  const s = S.stocks.find(x => x.id === $('sellStockId').value);
+  const box = $('sellSummary');
+  if (!s || !box) return;
+  const q = parseFloat($('sellShares').value), price = parseFloat($('sellPrice').value);
+  if (!(q > 0) || !(price > 0)) { box.innerHTML = ''; return; }
+  const gross = q * price;
+  const fee = sellFee(gross, $('sellFeePct').value, $('sellFeeIva').checked);
+  const net = gross - fee;
+  const gain = (price - stockAvg(s)) * q - fee;
+  const mxnNote = s.c === 'USD' ? ` <span class="sell-summary-mxn">≈ ${fmtMxn(net * fxMult(s.c))}</span>` : '';
+  box.innerHTML = `
+    <div><span>Monto bruto</span><span>${fmtCur(gross, s.c)}</span></div>
+    <div><span>Comisión${$('sellFeeIva').checked ? ' + IVA' : ''}</span><span>− ${fmtCur(fee, s.c)}</span></div>
+    <div class="sell-summary-net"><span>Neto a recibir</span><span>${fmtCur(net, s.c)}${mxnNote}</span></div>
+    <div><span>Ganancia de la venta</span><span style="color:${gain >= 0 ? 'var(--income)' : 'var(--expense)'};">${fmtCur(gain, s.c)}</span></div>`;
 }
 // Cantidad total redondeada a 6 decimales para evitar residuos de punto flotante (ej. 0.35290000000000005)
 const sellAllValue = q => +num(q).toFixed(6);
@@ -2746,6 +2775,7 @@ function fillSellAll() {
   const s = S.stocks.find(x => x.id === $('sellStockId').value);
   if (!s) return;
   $('sellShares').value = sellAllValue(stockQty(s));
+  updateSellSummary();
 }
 function handleSaveSell(e) {
   e.preventDefault();
@@ -2758,6 +2788,11 @@ function handleSaveSell(e) {
   if (Math.abs(q - have) < 1e-6) q = have;
   if (isNaN(q) || q <= 0 || isNaN(price) || price <= 0) return;
   if (q > have + 1e-9) { toast(`⚠️ Solo tienes ${fmtQty(have)} títulos.`); return; }
+  const feePct = Math.max(0, num($('sellFeePct').value));
+  const feeIva = $('sellFeeIva').checked;
+  S.settings.sellFeePct = feePct;
+  S.settings.sellFeeIva = feeIva;
+  const fee = sellFee(q * price, feePct, feeIva);
   const avg = stockAvg(s);
   const remaining = have - q;
   const paidTotal = s.lots.reduce((a, l) => a + num(l.paid), 0);
@@ -2767,8 +2802,9 @@ function handleSaveSell(e) {
   s.sales.push({
     id: uid(), q, price, avg, d: $('sellDate').value || today(),
     bd: firstDate,   // fecha de la primera compra (para comparar contra el mercado)
-    mxn: round2(q * price * fxMult(s.c)),
-    gain: (price - avg) * q,
+    fee, feePct, feeIva,   // comisión de la casa de bolsa (moneda de la acción)
+    mxn: round2((q * price - fee) * fxMult(s.c)),   // neto depositado
+    gain: (price - avg) * q - fee,
     liquid: $('sellToLiquid').checked,
     paidRemoved: round2(paidTotal - (remaining > 1e-9 ? paidTotal * remaining / have : 0))
   });
@@ -3007,7 +3043,7 @@ function benchCompare(cur) {
       if (!x.bd) approx = true;     // ventas registradas antes de guardar la fecha de compra
       bought += cost;
       flow(cost, bd, 1);
-      const pr = num(x.q) * num(x.price);
+      const pr = num(x.q) * num(x.price) - num(x.fee);
       proceeds += pr;
       flow(pr, x.d, -1);
     });
