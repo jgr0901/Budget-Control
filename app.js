@@ -63,7 +63,7 @@ function defaultState() {
     gbmCashBase: 0,   // saldo líquido base en GBM
     fx: 17.42,
     fxd: '2026-09-29',
-    stocks: [],       // [{id, t, c, p, lots:[{q,b,d,paid,px?,fee?,feePct?,feeIva?}]  b = precio con comisión, px = precio de mercado, sales:[{id,q,price,avg,d,mxn,gain,liquid,fee,feePct,feeIva}]}]
+    stocks: [],       // [{id, t, c, p, lots:[{q,b,d,paid,px?,qIn?,fee?,feePct?,feeIva?}]  q = títulos recibidos (ya sin comisión), qIn = títulos capturados, b = precio promedio con comisión, px = precio de mercado, sales:[{id,q,price,avg,d,mxn,gain,liquid,fee,feePct,feeIva}]}]
     dividends: [],    // [{id, stockId, t, c, a, mxn, d}]
     snaps: [],        // [{d, t}]
     invoices: [],     // [{id, client, concept, a, issued, due, acct, cat, status, paidDate, txRef}]
@@ -1794,7 +1794,7 @@ function stockCardHtml(s) {
             <tbody>
               ${s.lots.length === 0 ? `<tr><td colspan="5">Sin compras abiertas.</td></tr>` : s.lots.map((l, i) => `
                 <tr>
-                  <td>${l.d ? fmtDate(l.d) : '—'}</td><td>${fmtQty(l.q)}</td><td>${fmtCur(l.b, s.c)}${num(l.fee) ? `<span class="sale-fee">incl. com. ${fmtCur(l.fee, s.c)}</span>` : ''}</td><td>${num(l.paid) ? fmtMxn(l.paid) : '—'}</td>
+                  <td>${l.d ? fmtDate(l.d) : '—'}</td><td>${fmtQty(l.q)}</td><td>${fmtCur(l.b, s.c)}${num(l.fee) ? `<span class="sale-fee">com. ${fmtCur(l.fee, s.c)}</span>` : ''}</td><td>${num(l.paid) ? fmtMxn(l.paid) : '—'}</td>
                   <td style="text-align:right; white-space:nowrap;">
                     <button class="tx-edit-btn" onclick="openStockModal('${s.c}', '${s.id}', ${i})" aria-label="Editar compra">✏️</button>
                     <button class="tx-del-btn" onclick="deleteLot('${s.id}', ${i})" aria-label="Eliminar compra">✕</button>
@@ -2663,13 +2663,14 @@ function updateBuySummary() {
   if (!(q > 0) || !(price > 0)) { box.innerHTML = ''; return; }
   const gross = q * price;
   const fee = tradeFee(gross, $('stockFeePct').value, $('stockFeeIva').checked);
-  const total = gross + fee;
-  const mxnNote = cur === 'USD' ? ` <span class="sell-summary-mxn">≈ ${fmtMxn(total * fxMult(cur))}</span>` : '';
+  const net = gross - fee;
+  const qNet = q * net / gross;
+  const mxnNote = cur === 'USD' ? ` <span class="sell-summary-mxn">≈ ${fmtMxn(gross * fxMult(cur))}</span>` : '';
   box.innerHTML = `
-    <div><span>Monto de la compra</span><span>${fmtCur(gross, cur)}</span></div>
-    <div><span>Comisión${$('stockFeeIva').checked ? ' + IVA' : ''}</span><span>+ ${fmtCur(fee, cur)}</span></div>
-    <div class="sell-summary-net"><span>Total a pagar</span><span>${fmtCur(total, cur)}${mxnNote}</span></div>
-    <div><span>Precio por título con comisión</span><span>${fmtCur(total / q, cur)}</span></div>`;
+    <div><span>Monto pagado</span><span>${fmtCur(gross, cur)}${mxnNote}</span></div>
+    <div><span>Comisión${$('stockFeeIva').checked ? ' + IVA' : ''}</span><span>− ${fmtCur(fee, cur)}</span></div>
+    <div class="sell-summary-net"><span>Invertido en acciones</span><span>${fmtCur(net, cur)}</span></div>
+    <div><span>Títulos recibidos</span><span>${fmtQty(qNet)}</span></div>`;
 }
 function openStockModal(currency = 'USD', stockId = null, lotIdx = null) {
   const s = stockId ? S.stocks.find(x => x.id === stockId) : null;
@@ -2681,7 +2682,7 @@ function openStockModal(currency = 'USD', stockId = null, lotIdx = null) {
   $('stockCurrency').disabled = !!s;
   $('stockTicker').value = s ? s.t : '';
   $('stockTicker').readOnly = !!s && !editingLot;
-  $('stockShares').value = lot ? lot.q : '';
+  $('stockShares').value = lot ? (lot.qIn ?? lot.q) : '';
   // Al editar, mostrar el precio de mercado (sin comisión) y la comisión que se usó
   $('stockBuyPrice').value = lot ? (lot.px ?? lot.b) : '';
   $('stockFeePct').value = lot ? num(lot.feePct) : (S.settings.buyFeePct ?? 0.25);
@@ -2705,9 +2706,13 @@ function handleSaveStock(e) {
   const feePct = Math.max(0, num($('stockFeePct').value));
   const feeIva = $('stockFeeIva').checked;
   const fee = tradeFee(q * px, feePct, feeIva);
-  const b = (q * px + fee) / q;   // la comisión se suma al costo (precio promedio)
-  const paid = $('stockPayLiquid').checked ? round2((q * px + fee) * fxMult(cur)) : 0;
-  const lot = { q, b, d, paid, px, fee, feePct, feeIva };
+  // La comisión se resta del monto pagado: recibes menos títulos por el mismo dinero.
+  // Precio promedio = monto pagado / títulos recibidos.
+  const gross = q * px;
+  const qNet = q * (gross - fee) / gross;
+  const b = gross / qNet;
+  const paid = $('stockPayLiquid').checked ? round2(gross * fxMult(cur)) : 0;
+  const lot = { q: qNet, b, d, paid, px, qIn: q, fee, feePct, feeIva };
   const editId = $('stockEditId').value;
   const lotIdx = $('stockEditLot').value;
 

@@ -1,5 +1,5 @@
 // Service worker: permite usar la app sin internet y que abra rápido aunque la señal sea mala.
-const CACHE = 'budget-control-v17';
+const CACHE = 'budget-control-v18';
 const ASSETS = [
   './',
   './index.html',
