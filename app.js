@@ -139,6 +139,13 @@ const fmtMxn = n => {
   return `${sign}$${val} MXN`;
 };
 const fmtShort = n => fmtMxn(n).replace(' MXN', '');
+// Monto corto para listas: sin "MXN" y sin centavos cuando son .00
+const fmtAmt = n => {
+  if (hideAmounts) return `$${HIDDEN_AMOUNT}`;
+  const v = Math.abs(num(n));
+  const cents = Math.round(v * 100) % 100 !== 0;
+  return '$' + v.toLocaleString('es-MX', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: 2 });
+};
 const fmtUsd = n => {
   if (hideAmounts) return `$${HIDDEN_AMOUNT} USD`;
   const v = num(n);
@@ -954,8 +961,7 @@ function fabHtml() {
   const items = [
     ['out', '−', 'Gasto', 'expense'],
     ['in', '＋', 'Ingreso', 'income'],
-    ['tr', '⇄', 'Transferencia', 'tr'],
-    ['cash', '💵', 'Efectivo', 'cash']
+    ['tr', '⇄', 'Transferencia', 'tr']
   ];
   return `
     ${fabOpen ? `<div class="fab-backdrop" onclick="toggleFab(false)"></div>` : ''}
@@ -1122,7 +1128,7 @@ function renderOverview() {
       </div>
     </div>
 
-    <div class="quick-flow-bar" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
+    <div class="quick-flow-bar desk-only" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
       <button class="flow-btn income-btn" onclick="openTxModal('in')"><span class="flow-icon-circle" style="color:var(--income);">＋</span><span>Ingreso</span></button>
       <button class="flow-btn expense-btn" onclick="openTxModal('out')"><span class="flow-icon-circle" style="color:var(--expense);">−</span><span>Gasto</span></button>
       <button class="flow-btn" onclick="openTransferModal()" style="border-color:var(--usd-border); background:var(--usd-bg); color:var(--usd-color);"><span class="flow-icon-circle" style="color:var(--usd-color);">⇄</span><span>Transferir</span></button>
@@ -1247,6 +1253,10 @@ function renderBank() {
     else run += (cardIds.has(m.to) ? m.a : 0) - (cardIds.has(m.from) ? m.a : 0);
     pts.push(run);
   });
+  const ym = thisMonth();
+  const monthName = fmtMonth(ym).split(' ')[0];
+  let monthIn = 0, monthOut = 0;
+  S.tx.forEach(t => { if ((t.d || '').startsWith(ym)) { if (t.k === 'in') monthIn += num(t.a); else monthOut += num(t.a); } });
 
   return `
     <div class="cards-summary-box">
@@ -1262,12 +1272,12 @@ function renderBank() {
         ${bank.creditDebt > 0 ? `<span class="pill dn">💳 Deuda: ${fmtMxn(bank.creditDebt)}</span>` : ''}
       </div>
       <div class="breakdown-grid">
-        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--income);">▲ Total Ingresos</div><div class="breakdown-amt" style="color:var(--income);">+${fmtMxn(bank.in)}</div></div>
-        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--expense);">▼ Total Gastos</div><div class="breakdown-amt" style="color:var(--expense);">-${fmtMxn(bank.out)}</div></div>
+        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--income);">▲ Ingresos de ${esc(monthName)}</div><div class="breakdown-amt" style="color:var(--income);">+${fmtMxn(monthIn)}</div></div>
+        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--expense);">▼ Gastos de ${esc(monthName)}</div><div class="breakdown-amt" style="color:var(--expense);">-${fmtMxn(monthOut)}</div></div>
       </div>
     </div>
 
-    <div class="quick-flow-bar" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
+    <div class="quick-flow-bar desk-only" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
       <button class="flow-btn income-btn" onclick="openTxModal('in')"><span class="flow-icon-circle" style="color:var(--income);">＋</span><span>Ingreso</span></button>
       <button class="flow-btn expense-btn" onclick="openTxModal('out')"><span class="flow-icon-circle" style="color:var(--expense);">−</span><span>Gasto</span></button>
       <button class="flow-btn" onclick="openTransferModal()" style="border-color:var(--usd-border); background:var(--usd-bg); color:var(--usd-color);"><span class="flow-icon-circle" style="color:var(--usd-color);">⇄</span><span>Transferir</span></button>
@@ -1311,12 +1321,12 @@ function renderBank() {
         </div>`}
     </div>
 
+    ${renderMovementSection('all', null, 'Movimientos')}
+
     <div class="card">
       <div class="card-title-row"><div class="card-title">Evolución del Balance Combinado</div></div>
       ${renderAreaChart(pts)}
-    </div>
-
-    ${renderMovementSection('all', null, 'Todos los Movimientos')}`;
+    </div>`;
 }
 
 // ---------- Banco: detalle de tarjeta ----------
@@ -1369,8 +1379,8 @@ function renderCardDetail() {
     <div class="card">
       <div class="card-title-row"><div class="card-title">Flujo de ${esc(card.name)}</div></div>
       <div class="breakdown-grid" style="margin-top:0; padding-top:0; border-top:none;">
-        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--income);">▲ Ingresos</div><div class="breakdown-amt" style="color:var(--income);">+${fmtMxn(st.in)}</div></div>
-        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--expense);">▼ Gastos</div><div class="breakdown-amt" style="color:var(--expense);">-${fmtMxn(st.out)}</div></div>
+        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--income);">▲ ${credit ? 'Pagos y abonos' : 'Ingresos'}</div><div class="breakdown-amt" style="color:var(--income);">+${fmtMxn(st.in)}</div></div>
+        <div class="breakdown-item"><div class="breakdown-header" style="color:var(--expense);">▼ ${credit ? 'Cargos' : 'Gastos'}</div><div class="breakdown-amt" style="color:var(--expense);">-${fmtMxn(st.out)}</div></div>
       </div>
       <div style="margin-top:20px;">
         <div style="font-size:12px; font-weight:800; color:var(--text-muted); text-transform:uppercase; margin-bottom:6px;">${credit ? 'Evolución de la deuda' : 'Evolución del saldo'}</div>
@@ -1408,8 +1418,18 @@ function renderCash() {
 
 // ---------- Lista de movimientos con filtros ----------
 function getFilter(key) {
-  if (!filters[key]) filters[key] = { q: '', type: 'all', acct: 'all', cat: 'all', month: '', limit: 60 };
+  if (!filters[key]) filters[key] = { q: '', type: 'all', acct: 'all', cat: 'all', month: '', limit: FIRST_PAGE, open: false };
   return filters[key];
+}
+const FIRST_PAGE = 15;
+const activeFilterCount = f => (f.type !== 'all') + (f.acct !== 'all') + (f.cat !== 'all') + !!f.month;
+function toggleFilters(key) {
+  const f = getFilter(key);
+  f.open = !f.open;
+  const el = $('fbar_' + safeKey(key));
+  if (el) el.classList.toggle('hidden', !f.open);
+  const b = $('fbtn_' + safeKey(key));
+  if (b) b.setAttribute('aria-expanded', f.open);
 }
 const safeKey = key => String(key).replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -1436,15 +1456,18 @@ function renderMovementSection(key, fixedAcct, title) {
   const allCats = [...new Set(allMovements().map(m => m.c).filter(Boolean))].sort();
   const addBtn = fixedAcct === 'cash'
     ? `<button class="period-pill active" onclick="openCashModal('in')">+ Registrar</button>`
-    : `<button class="period-pill active" onclick="${fixedAcct ? `openTxModalForCard('in', '${fixedAcct}')` : `openTxModal('in')`}">+ Agregar</button>`;
+    : `<button class="period-pill active ${fixedAcct ? '' : 'desk-only'}" onclick="${fixedAcct ? `openTxModalForCard('in', '${fixedAcct}')` : `openTxModal('in')`}">+ Agregar</button>`;
   return `
     <div class="card">
       <div class="card-title-row">
         <div class="card-title">${esc(title)}</div>
         ${addBtn}
       </div>
-      <div class="filter-bar">
-        <input type="search" class="input-field filter-search" placeholder="🔎 Buscar concepto, categoría o monto…" value="${esc(f.q)}" oninput="updateFilter('${key}', 'q', this.value, ${fixedAcct ? `'${fixedAcct}'` : 'null'})" aria-label="Buscar movimientos">
+      <div class="filter-top">
+        <input type="search" class="input-field filter-search" placeholder="🔎 Buscar movimientos" value="${esc(f.q)}" oninput="updateFilter('${key}', 'q', this.value, ${fixedAcct ? `'${fixedAcct}'` : 'null'})" aria-label="Buscar movimientos">
+        <button type="button" class="filter-toggle" id="fbtn_${sk}" onclick="toggleFilters('${key}')" aria-expanded="${!!f.open}" aria-controls="fbar_${sk}">${filterBtnLabel(f)}</button>
+      </div>
+      <div class="filter-bar ${f.open ? '' : 'hidden'}" id="fbar_${sk}">
         <select class="select-field" onchange="updateFilter('${key}', 'type', this.value, ${fixedAcct ? `'${fixedAcct}'` : 'null'})" aria-label="Tipo">
           <option value="all" ${f.type === 'all' ? 'selected' : ''}>Todos los tipos</option>
           <option value="in" ${f.type === 'in' ? 'selected' : ''}>Ingresos</option>
@@ -1466,6 +1489,11 @@ function renderMovementSection(key, fixedAcct, title) {
     </div>`;
 }
 
+function filterBtnLabel(f) {
+  const n = activeFilterCount(f);
+  return n ? `Filtros (${n})` : 'Filtrar';
+}
+
 function renderMovementItems(key, fixedAcct) {
   const f = getFilter(key);
   const list = filteredMovements(key, fixedAcct);
@@ -1479,68 +1507,75 @@ function renderMovementItems(key, fixedAcct) {
     else if (m.k === 'in') inSum += m.a; else outSum += m.a;
   });
   const shown = list.slice(0, f.limit);
+  // Agrupar por día: un encabezado ("Hoy", "Ayer", "sáb 28 nov") en lugar de repetir la fecha en cada fila
+  let html = '', lastDay = null;
+  shown.forEach(m => {
+    if (m.d !== lastDay) {
+      if (lastDay !== null) html += '</div>';
+      html += `<div class="tx-day">${esc(dayLabel(m.d))}</div><div class="tx-group">`;
+      lastDay = m.d;
+    }
+    html += movementItemHtml(m, fixedAcct);
+  });
+  if (lastDay !== null) html += '</div>';
   return `
-    <div class="filter-summary">${list.length} movimiento(s) · Entradas +${fmtMxn(inSum)} · Salidas -${fmtMxn(outSum)}</div>
-    <div class="tx-list">${shown.map(m => movementItemHtml(m, fixedAcct)).join('')}</div>
+    <div class="filter-summary">${list.length} movimiento(s) · Entradas +${fmtAmt(inSum)} · Salidas -${fmtAmt(outSum)}</div>
+    <div class="tx-list">${html}</div>
     ${list.length > shown.length ? `<button class="btn-secondary" onclick="showMore('${key}', ${fixedAcct ? `'${fixedAcct}'` : 'null'})">Ver más (${list.length - shown.length} restantes)</button>` : ''}`;
 }
 
+// "Hoy", "Ayer", "sáb 28 nov" (con año si no es el actual)
+function dayLabel(d) {
+  if (!d) return 'Sin fecha';
+  const t = today();
+  if (d === t) return 'Hoy';
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (d === iso(y)) return 'Ayer';
+  const opts = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (d.substring(0, 4) !== t.substring(0, 4)) opts.year = 'numeric';
+  const txt = parseIso(d).toLocaleDateString('es-MX', opts).replace(',', '');
+  return txt.charAt(0).toUpperCase() + txt.slice(1);
+}
+
+// Una fila compacta: tocarla abre la edición (ahí está el botón Eliminar)
 function movementItemHtml(m, fixedAcct) {
   if (m.src === 'tr') {
     const signed = fixedAcct ? signedFor(m, fixedAcct) : null;
     return `
-      <div class="tx-item">
-        <div class="tx-left">
-          <div class="tx-icon-badge tr">⇄</div>
-          <div>
-            <div class="tx-title">${esc(m.n || 'Transferencia')}</div>
-            <div class="tx-meta">
-              <span>${fmtDate(m.d)}</span>
-              <span class="tag">${accountIcon(m.from)} ${esc(accountName(m.from))} → ${accountIcon(m.to)} ${esc(accountName(m.to))}</span>
-            </div>
-          </div>
-        </div>
-        <div class="tx-right">
-          <span class="tx-amount tr">${signed === null ? '' : signed >= 0 ? '+' : '-'}${fmtMxn(m.a)}</span>
-          <button class="tx-edit-btn" onclick="openTransferModal(null, null, '${m.id}')" title="Editar" aria-label="Editar">✏️</button>
-          <button class="tx-del-btn" onclick="deleteMovement('tr', '${m.id}')" title="Eliminar" aria-label="Eliminar">✕</button>
-        </div>
-      </div>`;
+      <button type="button" class="tx-item" onclick="openTransferModal(null, null, '${m.id}')">
+        <span class="tx-icon-badge tr" aria-hidden="true">⇄</span>
+        <span class="tx-body">
+          <span class="tx-title">${esc(m.n || 'Transferencia')}</span>
+          <span class="tx-meta">${esc(accountName(m.from))} → ${esc(accountName(m.to))}</span>
+        </span>
+        <span class="tx-amount tr">${signed === null ? '' : signed >= 0 ? '+' : '-'}${fmtAmt(m.a)}</span>
+      </button>`;
   }
   const isIn = m.k === 'in';
+  const meta = [m.c ? esc(m.c) : '', !fixedAcct ? esc(accountName(m.acct)) : ''].filter(Boolean).join(' · ');
+  const badges = (m.rec ? ' 🔁' : '') + (m.inv ? ' 🧾' : '');
   return `
-    <div class="tx-item">
-      <div class="tx-left">
-        <div class="tx-icon-badge ${isIn ? 'in' : 'out'}">${catInfo(m.c).icon}</div>
-        <div>
-          <div class="tx-title">${esc(m.n || (isIn ? 'Ingreso' : 'Gasto'))}</div>
-          <div class="tx-meta">
-            <span>${fmtDate(m.d)}</span>
-            ${!fixedAcct ? `<span class="tag">${accountIcon(m.acct)} ${esc(accountName(m.acct))}</span>` : ''}
-            ${m.c ? `<span>• ${esc(m.c)}</span>` : ''}
-            ${m.rec ? `<span class="tag" title="Recurrente">🔁</span>` : ''}
-            ${m.inv ? `<span class="tag" title="Cobro de factura">🧾</span>` : ''}
-            ${isIn && m.tax > 0 ? `<span class="tag warn" title="Apartado para impuestos">Imp. ${m.tax}%</span>` : ''}
-          </div>
-        </div>
-      </div>
-      <div class="tx-right">
-        <span class="tx-amount ${isIn ? 'in' : 'out'}">${isIn ? '+' : '-'}${fmtMxn(m.a)}</span>
-        <button class="tx-edit-btn" onclick="openEditMovement('${m.src}', '${m.id}')" title="Editar" aria-label="Editar">✏️</button>
-        <button class="tx-del-btn" onclick="deleteMovement('${m.src}', '${m.id}')" title="Eliminar" aria-label="Eliminar">✕</button>
-      </div>
-    </div>`;
+    <button type="button" class="tx-item" onclick="openEditMovement('${m.src}', '${m.id}')">
+      <span class="tx-icon-badge ${isIn ? 'in' : 'out'}" aria-hidden="true">${catInfo(m.c).icon}</span>
+      <span class="tx-body">
+        <span class="tx-title">${esc(m.n || m.c || (isIn ? 'Ingreso' : 'Gasto'))}${badges}</span>
+        <span class="tx-meta">${meta}${isIn && m.tax > 0 ? ` · <span class="tx-tax">Imp. ${m.tax}%</span>` : ''}</span>
+      </span>
+      <span class="tx-amount ${isIn ? 'in' : 'out'}">${isIn ? '+' : '-'}${fmtAmt(m.a)}</span>
+    </button>`;
 }
 
 function updateFilter(key, field, value, fixedAcct) {
   const f = getFilter(key);
   f[field] = value;
-  f.limit = 60;
+  f.limit = (f.q || activeFilterCount(f)) ? 50 : FIRST_PAGE;
+  const b = $('fbtn_' + safeKey(key));
+  if (b) b.innerHTML = filterBtnLabel(f);
   const el = $('mvlist_' + safeKey(key));
   if (el) el.innerHTML = renderMovementItems(key, fixedAcct);
 }
 function showMore(key, fixedAcct) {
-  getFilter(key).limit += 100;
+  getFilter(key).limit += 50;
   const el = $('mvlist_' + safeKey(key));
   if (el) el.innerHTML = renderMovementItems(key, fixedAcct);
 }
@@ -2140,7 +2175,7 @@ function openTxModal(type = 'in', presetCat = null, editRec = null) {
   $('txDate').value = editing ? editRec.d : today();
 
   const cats = catsFor(type);
-  let sel = editing ? editRec.c : (presetCat || cats[0].name);
+  let sel = editing ? editRec.c : (presetCat || lastCat(type) || (catsByUse(type)[0] || cats[0]).name);
   if (!cats.find(c => c.name === sel) && sel !== ADJUST_CATEGORY) sel = sel || cats[0].name;
   $('txCategory').value = sel;
   fillTxChips(type, sel);
@@ -2158,20 +2193,41 @@ function openTxModal(type = 'in', presetCat = null, editRec = null) {
 
   $('txRecurGroup').classList.toggle('hidden', editing);
   $('txRecurring').checked = false;
+  $('txDeleteBtn').classList.toggle('hidden', !editing);
 
   openModal('txModal', 'txAmount');
 }
 
-function fillTxChips(type, sel) {
-  const cats = catsFor(type);
-  const list = cats.slice();
-  if (sel && !cats.find(c => c.name === sel)) list.push({ name: sel, icon: catInfo(sel).icon });
+const LAST_CAT_KEY = 'bc_last_cat_';   // última categoría usada por tipo (solo el nombre, en este dispositivo)
+const TOP_CHIPS = 6;
+function lastCat(type) {
+  let n = null;
+  try { n = localStorage.getItem(LAST_CAT_KEY + type); } catch (e) {}
+  return n && catsFor(type).some(c => c.name === n) ? n : null;
+}
+// Categorías ordenadas por uso en los últimos 120 días (las que no se usan quedan en su orden de siempre)
+function catsByUse(type) {
+  const since = iso(new Date(Date.now() - 120 * 86400000));
+  const count = {};
+  S.tx.concat(S.cashTx).forEach(m => { if (m.k === type && m.d >= since) count[m.c] = (count[m.c] || 0) + 1; });
+  return catsFor(type).map((c, i) => ({ c, i, n: count[c.name] || 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i).map(x => x.c);
+}
+let txChipsAll = false;
+function fillTxChips(type, sel, showAll = false) {
+  txChipsAll = showAll;
+  const ordered = catsByUse(type);
+  let list = showAll ? catsFor(type).slice() : ordered.slice(0, TOP_CHIPS);
+  if (sel && !list.find(c => c.name === sel)) list.push(ordered.find(c => c.name === sel) || { name: sel, icon: catInfo(sel).icon });
+  const hiddenCount = catsFor(type).length - list.length;
   $('txCategory').value = sel;
   $('txCategoryChips').innerHTML = list.map(c => `
     <button type="button" class="cat-chip ${c.name === sel ? 'selected' : ''}" role="radio" aria-checked="${c.name === sel}" data-cat="${esc(c.name)}" onclick="selectCategoryChip(this)">
       <span>${esc(c.icon)}</span><span>${esc(c.name)}</span>
     </button>`).join('') +
-    `<button type="button" class="cat-chip cat-chip-add" onclick="openCategoryModal(null, $('txType').value)"><span>＋</span><span>Nueva categoría</span></button>`;
+    (hiddenCount > 0
+      ? `<button type="button" class="cat-chip cat-chip-more" onclick="fillTxChips($('txType').value, $('txCategory').value, true)"><span>Más (${hiddenCount})…</span></button>`
+      : `<button type="button" class="cat-chip cat-chip-add" onclick="openCategoryModal(null, $('txType').value)"><span>＋</span><span>Nueva categoría</span></button>`);
 }
 
 function openTxModalForCard(type, cardId) {
@@ -2233,7 +2289,7 @@ function handleSaveTx(e) {
       S.recurring.push({ id: recId, k: type, a: round2(amt), n: note, c: cat, acct, freq: 'monthly', day: parseIso(date).getDate(), next: advanceDate(date, 'monthly'), active: true });
     }
     addMovement({ k: type, a: amt, n: note, d: date, c: cat, acct, tax, rec: recId });
-    try { localStorage.setItem(LAST_ACCT_KEY, acct); } catch (x) {}
+    try { localStorage.setItem(LAST_ACCT_KEY, acct); localStorage.setItem(LAST_CAT_KEY + type, cat); } catch (x) {}
     toast(type === 'in' ? '✅ Ingreso registrado' : '✅ Gasto registrado');
   }
   saveState();
@@ -2251,6 +2307,19 @@ function deleteMovement(src, id) {
     }
     removeMovement(src, id);
   });
+}
+
+function deleteFromTxModal() {
+  const src = $('txEditSrc').value, id = $('txEditId').value;
+  if (!id) return;
+  closeModal('txModal');
+  deleteMovement(src, id);
+}
+function deleteFromTransferModal() {
+  const id = $('trEditId').value;
+  if (!id) return;
+  closeModal('transferModal');
+  deleteMovement('tr', id);
 }
 
 // ==========================================
@@ -2272,6 +2341,7 @@ function openTransferModal(from = null, to = null, editId = null) {
   $('trDate').value = editing ? editing.d : today();
   $('trModalTitle').textContent = editing ? '✏️ Editar Transferencia' : '🔄 Transferir entre Cuentas';
   $('trSubmitBtn').textContent = editing ? 'Guardar Cambios' : 'Confirmar Transferencia';
+  $('trDeleteBtn').classList.toggle('hidden', !editing);
   openModal('transferModal', 'trAmount');
 }
 

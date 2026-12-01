@@ -1626,7 +1626,8 @@ button, input, select, textarea { font-family: inherit; }
   align-items: center;
   gap: 6px;
 }
-.month-nav span { font-size: 13px; font-weight: 800; min-width: 110px; text-align: center; text-transform: capitalize; }
+.month-nav span { font-size: 13px; font-weight: 800; min-width: 110px; text-align: center; display: inline-block; }
+.month-nav span::first-letter { text-transform: uppercase; }
 
 /* Tarjeta de crédito */
 .credit-badge {
@@ -1925,6 +1926,97 @@ a.mini-btn { display: inline-block; text-decoration: none; }
   .toast-wrap { bottom: calc(146px + env(safe-area-inset-bottom, 0px)); }
 }
 
+/* ==========================================
+   Lista de movimientos compacta (agrupada por día)
+   ========================================== */
+.tx-day {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  margin: 14px 2px 6px;
+}
+.tx-list > .tx-day:first-child { margin-top: 2px; }
+.tx-group {
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+.tx-group .tx-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 9px 12px;
+  border: none;
+  border-radius: 0;
+  border-top: 1px solid var(--card-border);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.tx-group .tx-item:first-child { border-top: none; }
+.tx-group .tx-item:hover { transform: none; box-shadow: none; background: var(--surface); }
+.tx-group .tx-item:active { background: var(--surface); }
+.tx-group .tx-icon-badge { width: 32px; height: 32px; border-radius: 10px; font-size: 15px; }
+.tx-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.tx-group .tx-title {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tx-group .tx-meta {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tx-tax { color: var(--warning); font-weight: 800; }
+.tx-group .tx-amount { flex-shrink: 0; white-space: nowrap; font-size: 15px; font-weight: 800; }
+
+/* Modal de movimiento: monto grande y botón para eliminar al editar */
+.input-amount { font-size: 22px; font-weight: 800; padding: 12px 16px; }
+.cat-chip-more { border-style: dashed; color: var(--text-main); }
+.btn-delete {
+  width: 100%;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--expense-border);
+  background: transparent;
+  color: var(--expense);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.btn-delete:hover { background: var(--expense-bg); }
+
+/* Búsqueda visible y filtros plegables */
+.filter-top { display: flex; gap: 8px; margin-bottom: 10px; }
+.filter-top .filter-search { flex: 1; min-width: 0; padding: 9px 12px; font-size: 13.5px; border-radius: 12px; }
+.filter-toggle {
+  flex-shrink: 0;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: var(--surface-subtle);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.filter-toggle[aria-expanded="true"] { border-color: var(--primary); color: var(--primary); }
+.filter-bar { grid-template-columns: 1fr 1fr; }
 /* Desbloquear con Face ID */
 .btn-faceid {
   width: 100%;

@@ -66,29 +66,30 @@
       <input type="hidden" id="txEditId" value="">
 
       <div class="form-group">
-        <label class="form-label" for="txCardSelect">Cuenta / Tarjeta</label>
-        <select id="txCardSelect" class="select-field"></select>
-      </div>
-
-      <div class="form-group">
         <label class="form-label" for="txAmount">Monto ($ MXN)</label>
-        <input type="number" inputmode="decimal" id="txAmount" class="input-field" step="any" min="0.01" placeholder="Ej. 15000.00" required>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label" for="txNote">Concepto / Cliente / Descripción</label>
-        <input type="text" id="txNote" class="input-field" placeholder="Ej. Pago Cliente, Renta, Suscripción Figma" required maxlength="120">
-      </div>
-
-      <div class="form-group">
-        <label class="form-label" for="txDate">Fecha</label>
-        <input type="date" id="txDate" class="input-field" required>
+        <input type="number" inputmode="decimal" id="txAmount" class="input-field input-amount" step="any" min="0.01" placeholder="$0" required>
       </div>
 
       <div class="form-group">
         <span class="form-label">Categoría</span>
         <div class="category-chips" id="txCategoryChips" role="radiogroup" aria-label="Categoría"></div>
         <input type="hidden" id="txCategory" value="Cliente Freelance">
+      </div>
+
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="txCardSelect">Cuenta</label>
+          <select id="txCardSelect" class="select-field"></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="txDate">Fecha</label>
+          <input type="date" id="txDate" class="input-field" required>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="txNote">Concepto (opcional)</label>
+        <input type="text" id="txNote" class="input-field" placeholder="Ej. Despensa, Pago Cliente, Figma" maxlength="120">
       </div>
 
       <div class="form-group" id="txTaxGroup">
@@ -100,6 +101,7 @@
       </div>
 
       <button type="submit" class="btn-submit" id="txSubmitBtn">Guardar Ingreso</button>
+      <button type="button" class="btn-delete hidden" id="txDeleteBtn" onclick="deleteFromTxModal()">🗑️ Eliminar movimiento</button>
     </form>
   </div>
 </div>
@@ -137,6 +139,7 @@
       </div>
       <span class="form-hint" style="margin-bottom:6px;">Las transferencias mueven dinero entre tus cuentas: no cuentan como ingreso ni gasto.</span>
       <button type="submit" class="btn-submit" id="trSubmitBtn">Confirmar Transferencia</button>
+      <button type="button" class="btn-delete hidden" id="trDeleteBtn" onclick="deleteFromTransferModal()">🗑️ Eliminar transferencia</button>
     </form>
   </div>
 </div>
