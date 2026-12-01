@@ -1750,6 +1750,10 @@ function stockCardHtml(s) {
           <span class="pill ${isUsd ? 'usd-pill' : 'mxn-pill'}">${isUsd ? 'USD · EE.UU.' : 'MXN · BMV'}</span>
           ${closed ? '<span class="tag">Posición cerrada</span>' : ''}
         </div>
+        <div class="stock-head-icons">
+          ${!closed ? `<button class="stock-icon-btn" onclick="openAdjustModal('${s.id}')" aria-label="Ajustar ${esc(s.t)}" title="Ajustar posición">✏️</button>` : ''}
+          <button class="stock-icon-btn danger" onclick="deleteStock('${s.id}')" aria-label="Eliminar ${esc(s.t)}" title="Eliminar">🗑️</button>
+        </div>
         ${!closed ? `<span class="pill ${gain >= 0 ? 'up' : 'dn'}">${gain >= 0 ? '▲' : '▼'} ${fmtCur(gain, s.c)} (${fmtPct(gainPct)})</span>` : ''}
       </div>
 
@@ -1781,11 +1785,9 @@ function stockCardHtml(s) {
       <div class="stock-actions">
         <button class="mini-btn" onclick="openStockModal('${s.c}', '${s.id}')">＋ Compra</button>
         ${!closed ? `<button class="mini-btn" onclick="openSellModal('${s.id}')">− Vender</button>` : ''}
-${!closed ? `<button class="mini-btn" onclick="openAdjustModal('${s.id}')">✏️ Ajustar</button>` : ''}
         <button class="mini-btn" onclick="openDividendModal('${s.id}')">💰 Dividendo</button>
         ${link ? `<a class="mini-btn" href="${esc(link)}" target="_blank" rel="noopener">🔎 Ver en Stocks App</a>` : ''}
         <button class="mini-btn" onclick="toggleStockHistory('${s.id}')">${open ? '▲ Ocultar historial' : '▼ Historial'}</button>
-        <button class="mini-btn danger" onclick="deleteStock('${s.id}')">🗑️ Eliminar</button>
       </div>
 
       ${open ? `
