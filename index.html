@@ -783,8 +783,9 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
 <script src="cloud-config.js"></script>
-<script src="app.js"></script>
+<!-- faceid.js va antes que app.js: app.js dibuja la pantalla de bloqueo en cuanto carga -->
 <script src="faceid.js"></script>
+<script src="app.js"></script>
 <script src="cloud.js"></script>
 </body>
 </html>
