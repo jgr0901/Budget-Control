@@ -908,7 +908,7 @@ function render() {
   if (!isAuthenticated) {
     app.innerHTML = renderLockScreen();
     const inp = $('lockPassInput');
-    if (inp) setTimeout(() => inp.focus(), 30);
+    if (inp && !(typeof faceIdEnabled === 'function' && faceIdEnabled() && readVault())) setTimeout(() => inp.focus(), 30);
     return;
   }
 
@@ -1029,6 +1029,8 @@ function renderLockScreen() {
         ` : ''}
 
         <div id="lockErrorMsg" class="lock-error-msg" role="alert"></div>
+
+        ${hasPassword && typeof faceIdLockHtml === 'function' ? faceIdLockHtml() : ''}
 
         <button type="submit" class="btn-submit" id="lockSubmitBtn" style="margin-top:4px;">
           ${hasPassword ? 'Desbloquear e Iniciar 🚀' : 'Establecer Contraseña e Iniciar 🚀'}
@@ -1991,6 +1993,7 @@ function renderData() {
           <div><div class="plan-row-sub">Pista registrada</div><div class="plan-row-title">💡 "${esc(session.hint || 'Sin pista')}"</div></div>
         </div>
       </div>
+      ${typeof faceIdSettingsHtml === 'function' ? faceIdSettingsHtml() : ''}
       <div class="plan-row">
         <div class="plan-row-top">
           <label class="plan-row-title" for="autoLockSel">⏱️ Bloquear automáticamente tras inactividad</label>
@@ -3332,6 +3335,12 @@ async function handleAuth(e) {
     setLoading(false);
     render();
     const e2 = $('lockErrorMsg');
+    if (typeof faceIdOnWrongPassword === 'function' && faceIdOnWrongPassword()) {
+      render();
+      const e3 = $('lockErrorMsg');
+      if (e3) e3.textContent = '⚠️ Tu contraseña cambió en otro dispositivo. Escríbela y vuelve a activar Face ID en Ajustes.';
+      return;
+    }
     if (e2) e2.textContent = '❌ Contraseña incorrecta. Toca "Ver pista" para recordarla.';
   };
 
@@ -3471,11 +3480,13 @@ async function handleSaveNewPassword(e) {
   if (typeof cloudRememberKey === 'function') cloudRememberKey();
   await createSession(np, hint);
   await persist();
+  const hadFaceId = typeof faceIdEnabled === 'function' && faceIdEnabled();
+  if (hadFaceId) faceIdForget();
   btn.disabled = false;
   btn.textContent = 'Guardar Nueva Contraseña & Pista';
   closeModal('changePassModal');
   render();
-  toast('🔐 Contraseña y pista actualizadas');
+  toast(hadFaceId ? '🔐 Contraseña actualizada. Vuelve a activar Face ID en Ajustes.' : '🔐 Contraseña y pista actualizadas', hadFaceId ? 5000 : 2800);
 }
 
 // Bloqueo automático
@@ -3636,6 +3647,7 @@ async function resetAllData() {
   await saveChain;
   if (typeof cloudBeforeReset === 'function') await cloudBeforeReset();
   try { localStorage.removeItem(VAULT_KEY); localStorage.removeItem(LEGACY_KEY); } catch (x) {}
+  if (typeof faceIdForget === 'function') faceIdForget();
   S = defaultState();
   session = emptySession();
   isAuthenticated = false;
