@@ -3887,26 +3887,34 @@ function hideBootSplash() {
 })();
 
 // ==========================================
-// ENVÍO AUTOMÁTICO DE ACCIONES A STOCKS APP
+// SINCRONIZACIÓN DE ACCIONES CON STOCKS APP (ida y vuelta)
 // ==========================================
-// Con la clave de Stocks App (Configuración → Budget Control), cada cambio en GBM se manda solo:
-// las empresas entran a la lista y sus compras/ventas al Portafolio de Stocks App.
-const STOCKS_SYNC_KEY = 'bc_stocks_sync_v1';   // huella de lo último enviado (no contiene datos)
-const stocksSync = { timer: null, busy: false, again: false, status: '', at: 0 };
+// Con la clave de Stocks App (Configuración → Budget Control):
+//  · Budget → Stocks App: cada cambio en GBM se manda solo (las empresas entran a la lista y al Portafolio).
+//  · Stocks App → Budget: lo que se agrega, corrige o borra en el Portafolio de Stocks App queda esperando allá;
+//    Budget lo recoge al abrirse (y antes de cada envío), lo aplica aquí y lo confirma.
+//  · Si la misma empresa cambió en las dos apps, gana el cambio más reciente.
+const STOCKS_SYNC_KEY = 'bc_stocks_sync_v1';     // huella de lo último enviado (no contiene datos)
+const STOCKS_SENT_KEY = 'bc_stocks_sent_v1';     // huella por empresa de lo último que Stocks App aceptó
+const STOCKS_DIRTY_KEY = 'bc_stocks_dirty_v1';   // empresas cambiadas aquí que aún no se mandan → cuándo cambiaron
+const stocksSync = { timer: null, busy: false, again: false, status: '', at: 0, loops: 0 };
 
+function stocksSyncOps(s) {
+  const ops = [];
+  // Al vender, Budget junta las compras en un solo lote: la compra de lo vendido se reconstruye con su costo promedio.
+  s.sales.forEach(x => {
+    ops.push({ kind: 'buy', shares: num(x.q), price: num(x.avg), date: x.bd || x.d });
+    ops.push({ kind: 'sell', shares: num(x.q), price: num(x.price), date: x.d });
+  });
+  s.lots.forEach(l => ops.push({ kind: 'buy', shares: num(l.q), price: num(l.b), date: l.d }));
+  return ops;
+}
 function stocksSyncPayload() {
   const bySym = new Map();
   S.stocks.forEach(s => {
     const sym = yahooSymbol(s);
     if (!sym) return;
-    const ops = bySym.get(sym) || [];
-    // Al vender, Budget junta las compras en un solo lote: la compra de lo vendido se reconstruye con su costo promedio.
-    s.sales.forEach(x => {
-      ops.push({ kind: 'buy', shares: num(x.q), price: num(x.avg), date: x.bd || x.d });
-      ops.push({ kind: 'sell', shares: num(x.q), price: num(x.price), date: x.d });
-    });
-    s.lots.forEach(l => ops.push({ kind: 'buy', shares: num(l.q), price: num(l.b), date: l.d }));
-    bySym.set(sym, ops);
+    bySym.set(sym, (bySym.get(sym) || []).concat(stocksSyncOps(s)));
   });
   return { stocks: [...bySym].map(([symbol, ops]) => ({ symbol, ops })) };
 }
@@ -3916,50 +3924,209 @@ function stocksSyncHash(str) {
   return String(h >>> 0);
 }
 function stocksSyncKey() { return String((S.settings && S.settings.stocksKey) || '').trim(); }
+function stocksLsGet(k) { try { const v = JSON.parse(localStorage.getItem(k)); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } }
+function stocksLsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+// Huella por empresa del estado actual
+function stocksSymHashes(payload) {
+  const h = {};
+  payload.stocks.forEach(x => { h[x.symbol] = stocksSyncHash(JSON.stringify(x.ops)); });
+  return h;
+}
+// Anota cuándo cambió aquí cada empresa que difiere de lo último mandado (para decidir quién gana un choque)
+function stocksMarkDirty() {
+  const sent = stocksLsGet(STOCKS_SENT_KEY);
+  if (!sent) return;   // aún no hay referencia: el primer envío la crea
+  const cur = stocksSymHashes(stocksSyncPayload());
+  const dirty = stocksLsGet(STOCKS_DIRTY_KEY) || {};
+  let changed = false;
+  new Set(Object.keys(cur).concat(Object.keys(sent))).forEach(sym => {
+    if (cur[sym] !== sent[sym] && !dirty[sym]) { dirty[sym] = Date.now(); changed = true; }
+  });
+  if (changed) stocksLsSet(STOCKS_DIRTY_KEY, dirty);
+}
 
 function stocksSyncSchedule(force) {
   if (!isAuthenticated || !stocksSyncKey()) return;
+  if (stocksSync.applying) return;
+  stocksMarkDirty();
   clearTimeout(stocksSync.timer);
   stocksSync.timer = setTimeout(() => stocksSyncNow(!!force), force ? 0 : 1500);
+}
+
+async function stocksFetch(path, key, opts) {
+  let last = { ok: false, status: 0, j: { error: 'No se pudo conectar con Stocks App' } };
+  for (const base of stocksBaseUrls()) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 15000);
+      const r = await fetch(`${base}${path}`, Object.assign({ signal: ctrl.signal, cache: 'no-store' }, opts, {
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }
+      })).finally(() => clearTimeout(t));
+      const j = await r.json().catch(() => ({}));
+      last = { ok: r.ok, status: r.status, j };
+      if (r.ok || r.status === 401 || r.status === 400) break;   // la clave o los datos están mal: no tiene caso probar otra dirección
+    } catch (e) { /* probar la siguiente dirección */ }
+  }
+  return last;
+}
+
+// Stocks App y GBM nombran distinto: WALMEX.MX → WALMEX (MXN) · BRK-B → BRK.B
+function stocksFromYahoo(sym) {
+  if (/\.MX$/.test(sym)) return { t: sym.replace(/\.MX$/, ''), c: 'MXN' };
+  return { t: /^[A-Z]+-[A-Z]$/.test(sym) ? sym.replace('-', '.') : sym, c: 'USD' };
+}
+
+// Deja la empresa `sym` igual a la lista de operaciones de Stocks App, tocando solo lo que cambió:
+// las compras y ventas que siguen igual conservan su comisión, lo pagado del saldo y demás datos de Budget.
+function stocksApplyRemote(sym, remoteOps) {
+  const k6 = n => (+num(n)).toFixed(6), k4 = n => (+num(n)).toFixed(4);
+  const R = remoteOps
+    .filter(o => (o.kind === 'buy' || o.kind === 'sell') && num(o.shares) > 0 && num(o.price) >= 0)
+    .map(o => ({ kind: o.kind, q: num(o.shares), p: num(o.price), d: o.date || null, used: false }));
+  const take = (kind, q, p, d, strictDate) => {
+    const o = R.find(x => !x.used && x.kind === kind && k6(x.q) === k6(q) && k4(x.p) === k4(p) && (!strictDate || (x.d || '') === (d || '')));
+    if (o) o.used = true;
+    return o;
+  };
+  let s = S.stocks.find(x => yahooSymbol(x) === sym);
+  if (!s && !R.length) return false;
+  if (!s) {
+    const n = stocksFromYahoo(sym);
+    s = { id: uid(), t: n.t, c: n.c, p: R[R.length - 1].p, lots: [], sales: [] };
+    S.stocks.push(s);
+  }
+  const keepSale = new Set(), keepLot = new Set();
+  for (const strict of [true, false]) {
+    s.sales.forEach(x => {
+      if (keepSale.has(x.id)) return;
+      const b = take('buy', x.q, x.avg, x.bd || x.d, strict);
+      const v = b && take('sell', x.q, x.price, x.d, strict);
+      if (v) keepSale.add(x.id); else if (b) b.used = false;
+    });
+    s.lots.forEach((l, i) => { if (!keepLot.has(i) && take('buy', l.q, l.b, l.d, strict)) keepLot.add(i); });
+  }
+  const before = s.lots.length + s.sales.length;
+  s.sales = s.sales.filter(x => keepSale.has(x.id));
+  s.lots = s.lots.filter((l, i) => keepLot.has(i));
+  let changed = s.lots.length + s.sales.length !== before;
+
+  // Lo nuevo de Stocks App, en orden de fecha (compras antes que ventas del mismo día). Sin comisión ni movimiento de
+  // saldo al comprar; las ventas, como en Budget, depositan el neto en el saldo líquido.
+  R.filter(o => !o.used)
+    .sort((a, b) => String(a.d || '').localeCompare(String(b.d || '')) || (a.kind === 'buy' ? -1 : 1))
+    .forEach(o => {
+      changed = true;
+      if (o.kind === 'buy') { s.lots.push({ q: o.q, b: o.p, d: o.d || today(), paid: 0, px: o.p, qIn: o.q, fee: 0, feePct: 0, feeIva: false }); return; }
+      const have = stockQty(s);
+      if (have <= 1e-9) return;
+      const q = Math.min(o.q, have);
+      const avg = stockAvg(s);
+      const remaining = have - q;
+      const paidTotal = s.lots.reduce((a, l) => a + num(l.paid), 0);
+      const firstDate = s.lots.map(l => l.d).filter(Boolean).sort()[0] || null;
+      s.lots = remaining > 1e-9 ? [{ q: remaining, b: avg, d: firstDate, paid: round2(paidTotal * remaining / have) }] : [];
+      s.sales.push({
+        id: uid(), q, price: o.p, avg, d: o.d || today(), bd: firstDate,
+        fee: 0, feePct: 0, feeIva: false,
+        mxn: round2(q * o.p * fxMult(s.c)),
+        gain: (o.p - avg) * q,
+        liquid: true,
+        paidRemoved: round2(paidTotal - (remaining > 1e-9 ? paidTotal * remaining / have : 0))
+      });
+    });
+  // Se borró todo en Stocks App: quitar la empresa (si no tiene dividendos registrados)
+  if (!s.lots.length && !s.sales.length && !S.dividends.some(d => d.stockId === s.id)) {
+    S.stocks = S.stocks.filter(x => x !== s);
+    changed = true;
+  }
+  return changed;
+}
+
+// Recoge lo que cambiaste en Stocks App, lo aplica y lo confirma. Devuelve las empresas aplicadas.
+async function stocksPullChanges(key) {
+  const r = await stocksFetch('/api/budget-sync/changes', key, { method: 'GET' });
+  if (!r.ok || !Array.isArray(r.j.changes)) return { ok: false, msg: r.j.error || ('Error ' + r.status), applied: [] };
+  const changes = r.j.changes;
+  if (!changes.length) return { ok: true, applied: [] };
+  const dirty = stocksLsGet(STOCKS_DIRTY_KEY) || {};
+  const applied = [];
+  stocksSync.applying = true;
+  try {
+    changes.forEach(c => {
+      const sym = String(c.symbol || '').toUpperCase();
+      const at = num(c.changed_ms) || Date.parse(c.changed_at) || 0;
+      if (!sym || !Array.isArray(c.ops)) return;
+      if (dirty[sym] && dirty[sym] > at) return;   // aquí cambió después: gana Budget (se manda enseguida)
+      if (stocksApplyRemote(sym, c.ops)) applied.push(sym);
+      dirty[sym] = at || Date.now();   // hay que mandarlo de regreso para que Stocks App quede igual a Budget
+    });
+    if (applied.length) { saveState(); render(); }
+  } finally { stocksSync.applying = false; }
+  stocksLsSet(STOCKS_DIRTY_KEY, dirty);
+  await stocksFetch('/api/budget-sync/changes', key, {
+    method: 'POST', body: JSON.stringify({ ack: changes.map(c => ({ symbol: c.symbol, changed_at: c.changed_at })) })
+  });
+  if (applied.length) {
+    toast(`📥 Cambios de Stocks App aplicados: ${applied.join(', ')}`, 4000);
+    maybeRefreshMarket();
+  }
+  return { ok: true, applied };
 }
 
 async function stocksSyncNow(force) {
   const key = stocksSyncKey();
   if (!isAuthenticated || !key) return;
   if (stocksSync.busy) { stocksSync.again = true; return; }
-  const body = JSON.stringify(stocksSyncPayload());
-  const hash = stocksSyncHash(key + '|' + body);
-  let last = null;
-  try { last = localStorage.getItem(STOCKS_SYNC_KEY); } catch (e) {}
-  if (!force && last === hash) return;
-  if (navigator.onLine === false) { stocksSync.status = 'Sin internet · se envía al reconectar'; return; }
-
+  if (navigator.onLine === false) { stocksSync.status = 'Sin internet · se sincroniza al reconectar'; return; }
   stocksSync.busy = true;
-  let msg = '';
-  let ok = false;
-  for (const base of stocksBaseUrls()) {
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 15000);
-      const r = await fetch(`${base}/api/budget-sync`, {
-        method: 'POST', signal: ctrl.signal, cache: 'no-store',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-        body
-      }).finally(() => clearTimeout(t));
-      const j = await r.json().catch(() => ({}));
-      if (r.ok && j.ok) { ok = true; msg = `Enviado · ${j.symbols} empresa(s)` + (j.watchlist_added ? `, ${j.watchlist_added} nueva(s) en tu lista` : ''); break; }
-      msg = j.error || ('Error ' + r.status);
-      if (r.status === 401 || r.status === 400) break;   // la clave o los datos están mal: no tiene caso probar otra dirección
-    } catch (e) { msg = 'No se pudo conectar con Stocks App'; }
+  let msg = '', ok = false, skipped = [];
+  try {
+    // Si Stocks App aún no tiene la parte de ida y vuelta, se sigue mandando como antes
+    const pulled = await stocksPullChanges(key).catch(() => ({ ok: false, applied: [] }));
+
+    const payload = stocksSyncPayload();
+    const body = JSON.stringify(payload);
+    const hash = stocksSyncHash(key + '|' + body);
+    let last = null;
+    try { last = localStorage.getItem(STOCKS_SYNC_KEY); } catch (e) {}
+    if (!force && last === hash) {
+      ok = true;
+      msg = pulled.applied.length ? `Recibido de Stocks App · ${pulled.applied.join(', ')}` : 'Al día';
+    } else {
+      const r = await stocksFetch('/api/budget-sync', key, { method: 'POST', body });
+      if (r.ok && r.j.ok) {
+        ok = true;
+        skipped = Array.isArray(r.j.skipped) ? r.j.skipped : [];
+        msg = `Sincronizado · ${r.j.symbols} empresa(s)` + (r.j.watchlist_added ? `, ${r.j.watchlist_added} nueva(s) en tu lista` : '');
+        // Lo que Stocks App aceptó ya está igual en las dos apps
+        const cur = stocksSymHashes(payload);
+        const sent = stocksLsGet(STOCKS_SENT_KEY) || {};
+        const dirty = stocksLsGet(STOCKS_DIRTY_KEY) || {};
+        new Set(Object.keys(cur).concat(Object.keys(sent))).forEach(sym => {
+          if (skipped.includes(sym)) return;
+          if (cur[sym]) sent[sym] = cur[sym]; else delete sent[sym];
+          delete dirty[sym];
+        });
+        stocksLsSet(STOCKS_SENT_KEY, sent);
+        stocksLsSet(STOCKS_DIRTY_KEY, dirty);
+        // Si Stocks App tenía un cambio nuevo de alguna empresa, se recoge en la siguiente vuelta
+        try { if (skipped.length) localStorage.removeItem(STOCKS_SYNC_KEY); else localStorage.setItem(STOCKS_SYNC_KEY, hash); } catch (e) {}
+      } else {
+        msg = r.j.error || ('Error ' + r.status);
+      }
+    }
+  } catch (e) {
+    msg = (e && e.message) || 'No se pudo conectar con Stocks App';
   }
   stocksSync.busy = false;
   stocksSync.at = Date.now();
   stocksSync.status = (ok ? '✅ ' : '⚠️ ') + msg;
-  if (ok) { try { localStorage.setItem(STOCKS_SYNC_KEY, hash); } catch (e) {} }
-  if (force) toast(ok ? '📤 Acciones enviadas a Stocks App' : '⚠️ ' + msg, 3500);
+  if (force) toast(ok ? '🔄 Acciones sincronizadas con Stocks App' : '⚠️ ' + msg, 3500);
   const el = $('stocksSyncStatus');
   if (el) el.textContent = stocksSync.status;
-  if (stocksSync.again) { stocksSync.again = false; stocksSyncSchedule(); }
+  if (skipped.length && stocksSync.loops < 3) { stocksSync.loops++; stocksSync.again = true; } else stocksSync.loops = 0;
+  if (stocksSync.again) { stocksSync.again = false; clearTimeout(stocksSync.timer); stocksSync.timer = setTimeout(() => stocksSyncNow(false), 1500); }
 }
 
 function saveStocksKey() {
@@ -3977,15 +4144,19 @@ function stocksSyncSettingsHtml() {
   return `
     <div class="card">
       <div class="card-title-row"><div class="card-title">🔗 Conexión con Stocks App</div></div>
-      <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:12px;">Las acciones de GBM se mandan solas a Stocks App cada vez que agregas, compras, vendes o eliminas una: entran a tu lista y al Portafolio. Saca la clave en Stocks App → Configuración → Budget Control → <b>Copiar clave</b>.</p>
+      <p style="font-size:13.5px; color:var(--text-muted); margin-bottom:12px;">Tus acciones de GBM quedan iguales en las dos apps: lo que cambias aquí se manda solo a Stocks App, y lo que agregas, corriges o borras en el Portafolio de Stocks App llega aquí al abrir Budget. Si cambiaste la misma empresa en las dos, gana el cambio más reciente. Saca la clave en Stocks App → Configuración → Budget Control → <b>Copiar clave</b>.</p>
       <label class="form-label" for="stocksKeyInput">Clave de Stocks App</label>
       <input id="stocksKeyInput" type="password" class="input-field" autocomplete="off" spellcheck="false" placeholder="Pega aquí la clave" value="${esc(key)}">
       <div class="stock-actions" style="margin-top:10px;">
         <button class="mini-btn" onclick="saveStocksKey()">💾 Guardar</button>
-        ${key ? `<button class="mini-btn" onclick="stocksSyncSchedule(true)">📤 Enviar ahora</button>` : ''}
+        ${key ? `<button class="mini-btn" onclick="stocksSyncSchedule(true)">🔄 Sincronizar ahora</button>` : ''}
       </div>
       ${key ? `<span class="form-hint" id="stocksSyncStatus" style="margin-top:8px;">${esc(stocksSync.status || 'Conectado')}</span>` : ''}
     </div>`;
 }
 
 window.addEventListener('online', () => stocksSyncSchedule());
+// Al volver a la app, recoger lo que hayas cambiado en Stocks App mientras tanto
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && isAuthenticated && Date.now() - stocksSync.at > 20000) stocksSyncSchedule();
+});
