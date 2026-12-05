@@ -32,8 +32,9 @@ function faceIdName() {
 }
 function faceIdIcon() { return faceIdIsIos() ? '🙂' : '🔑'; }
 
+// Solo en iPhone/iPad (Face ID). En la computadora se quitó: Windows Hello no podía abrir la llave.
 function faceIdSupported() {
-  return hasCrypto && !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+  return faceIdIsIos() && hasCrypto && !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
 }
 function faceIdData() {
   try { const d = JSON.parse(localStorage.getItem(FACEID_KEY) || 'null'); return d && d.credId && d.ct ? d : null; }
@@ -238,7 +239,7 @@ function faceIdLockHtml() {
 }
 
 function faceIdSettingsHtml() {
-  if (session.plain) return '';
+  if (session.plain || !faceIdIsIos()) return '';
   if (!faceIdSupported()) {
     return `<div class="plan-row"><div class="plan-row-title">${faceIdIcon()} ${faceIdName()}</div><div class="plan-row-sub">Este navegador no permite desbloquear con ${faceIdName()}.</div></div>`;
   }
@@ -256,3 +257,6 @@ function faceIdSettingsHtml() {
       </div>
     </div>`;
 }
+
+// En la computadora: borrar lo que haya quedado guardado de la llave anterior
+if (!faceIdIsIos()) faceIdForget();
