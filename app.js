@@ -3639,7 +3639,7 @@ async function handleSaveNewPassword(e) {
   btn.textContent = 'Guardar Nueva Contraseña & Pista';
   closeModal('changePassModal');
   render();
-  toast(hadFaceId ? '🔐 Contraseña actualizada. Vuelve a activar Face ID en Ajustes.' : '🔐 Contraseña y pista actualizadas', hadFaceId ? 5000 : 2800);
+  toast(hadFaceId ? '🔐 Contraseña actualizada. Vuelve a activar ' + faceIdName() + ' en Ajustes.' : '🔐 Contraseña y pista actualizadas', hadFaceId ? 5000 : 2800);
 }
 
 // Bloqueo automático
