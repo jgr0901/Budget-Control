@@ -15,6 +15,22 @@ const FACEID_INFO = 'budget-control-faceid-v1';
 let faceIdAttempt = false;   // el intento de desbloqueo en curso vino de Face ID
 let faceIdSetup = null;      // datos mientras se activa: {pass, credId, salt}
 
+// Nombre del método según el dispositivo: Face ID en iPhone/iPad; en la computadora,
+// Windows Hello, Touch ID o una llave de seguridad (passkey).
+function faceIdIsIos() {
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+function faceIdName() {
+  const ua = navigator.userAgent || '';
+  if (faceIdIsIos()) return 'Face ID';
+  if (/Windows/.test(ua)) return 'Windows Hello o llave';
+  if (/Macintosh/.test(ua)) return 'Touch ID o llave';
+  if (/Android/.test(ua)) return 'huella o llave';
+  return 'llave de acceso';
+}
+function faceIdIcon() { return faceIdIsIos() ? '🙂' : '🔑'; }
+
 function faceIdSupported() {
   return hasCrypto && !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
 }
@@ -60,14 +76,27 @@ async function faceIdGetPrf(credIdB64, saltB64) {
 function faceIdErrorText(x) {
   const n = x && x.name;
   if (n === 'NotAllowedError' || n === 'AbortError') return 'Se canceló o se agotó el tiempo.';
-  if (x && x.message === 'noprf') return 'Este dispositivo no permite usar Face ID para descifrar (necesita iOS 18.4 o más reciente, con el llavero de iCloud como gestor de contraseñas).';
-  return 'No se pudo usar Face ID' + (x && x.message ? ': ' + x.message : '.');
+  if (x && x.message === 'noprf') return faceIdIsIos()
+    ? 'Este dispositivo no permite usar Face ID para descifrar (necesita iOS 18.4 o más reciente, con el llavero de iCloud como gestor de contraseñas).'
+    : 'Esa llave no permite descifrar (le falta la función PRF). Prueba con Windows Hello, el gestor de contraseñas de Google o una llave de seguridad reciente (YubiKey 5.2+), en Chrome, Edge u Opera actualizados.';
+  if (n === 'InvalidStateError') return 'Esa llave ya está registrada. Bórrala del gestor de passkeys o usa otra.';
+  return 'No se pudo usar ' + faceIdName() + (x && x.message ? ': ' + x.message : '.');
 }
 
 // ---------- Activar (Ajustes) ----------
 function openFaceIdModal() {
-  if (!faceIdSupported()) { toast('⚠️ Este navegador no permite Face ID.'); return; }
+  if (!faceIdSupported()) { toast('⚠️ Este navegador no permite ' + faceIdName() + '.'); return; }
   faceIdSetup = null;
+  const name = faceIdName(), ic = faceIdIcon(), ios = faceIdIsIos();
+  const set = (id, t) => { const el = $(id); if (el) el.textContent = t; };
+  set('faceIdModalTitle', ic + ' Activar ' + name);
+  set('faceIdText1', 'Escribe tu contraseña una vez. Se guardará cifrada en este dispositivo y solo ' + (ios ? 'Face ID' : 'tu llave') + ' podrá abrirla. Nunca se sube a la nube.');
+  set('faceIdText2', ios
+    ? 'Ahora el iPhone te pedirá Face ID para crear una llave de acceso (passkey) de Budget Control. Se guarda en tu llavero.'
+    : 'Ahora el navegador te pedirá crear una llave de acceso (passkey) de Budget Control. Elige Windows Hello (PIN, huella o rostro de esta computadora) o una llave de seguridad USB.');
+  set('faceIdText3', 'Listo. Un último paso: confirma con ' + (ios ? 'Face ID' : 'tu llave') + ' para terminar de activarlo.');
+  set('faceIdBtn2', ic + ' Crear llave' + (ios ? ' con Face ID' : ''));
+  set('faceIdBtn3', ic + ' Confirmar' + (ios ? ' con Face ID' : ''));
   $('faceIdPass').value = '';
   $('faceIdMsg').textContent = '';
   faceIdStep(1);
@@ -107,7 +136,10 @@ async function faceIdCreate() {
         user: { id: faceIdUserId(), name: 'Budget Control', displayName: 'Budget Control' },
         challenge: rnd(32),
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-        authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
+        // En iPhone solo Face ID; en la computadora se deja elegir Windows Hello, Touch ID o llave USB
+        authenticatorSelection: faceIdIsIos()
+          ? { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' }
+          : { residentKey: 'preferred', userVerification: 'required' },
         timeout: 60000,
         extensions: { prf: { eval: { first: salt } } }
       }
@@ -145,13 +177,13 @@ async function faceIdSave(prf) {
   faceIdSetup = null;
   closeModal('faceIdModal');
   render();
-  toast('✅ Face ID activado en este dispositivo');
+  toast('✅ ' + faceIdName() + ' activado en este dispositivo');
 }
 
 function faceIdDisable() {
   faceIdForget();
   render();
-  toast('Face ID desactivado en este dispositivo. La passkey puedes borrarla en Ajustes › Contraseñas.', 5000);
+  toast(faceIdName() + ' desactivado en este dispositivo. La passkey puedes borrarla en ' + (faceIdIsIos() ? 'Ajustes › Contraseñas.' : 'el gestor de passkeys (Windows: Configuración › Cuentas › Claves de acceso).'), 5000);
 }
 
 // ---------- Desbloquear (pantalla de bloqueo) ----------
@@ -188,20 +220,20 @@ function faceIdOnWrongPassword() {
 
 function faceIdLockHtml() {
   if (!faceIdEnabled() || !readVault()) return '';
-  return `<button type="button" class="btn-faceid" onclick="unlockWithFaceId()">🙂 Desbloquear con Face ID</button>`;
+  return `<button type="button" class="btn-faceid" onclick="unlockWithFaceId()">${faceIdIcon()} Desbloquear con ${faceIdName()}</button>`;
 }
 
 function faceIdSettingsHtml() {
   if (session.plain) return '';
   if (!faceIdSupported()) {
-    return `<div class="plan-row"><div class="plan-row-title">🙂 Face ID</div><div class="plan-row-sub">Este navegador no permite desbloquear con Face ID.</div></div>`;
+    return `<div class="plan-row"><div class="plan-row-title">${faceIdIcon()} ${faceIdName()}</div><div class="plan-row-sub">Este navegador no permite desbloquear con ${faceIdName()}.</div></div>`;
   }
   const on = faceIdEnabled();
   return `
     <div class="plan-row">
       <div class="plan-row-top">
         <div>
-          <div class="plan-row-title">🙂 Desbloquear con Face ID</div>
+          <div class="plan-row-title">${faceIdIcon()} Desbloquear con ${faceIdName()}</div>
           <div class="plan-row-sub">${on ? 'Activado en este dispositivo.' : 'Abre la app sin escribir la contraseña. Solo en este dispositivo.'}</div>
         </div>
         ${on
