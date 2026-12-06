@@ -1,13 +1,15 @@
 // Service worker: permite usar la app sin internet y que abra rápido aunque la señal sea mala.
-const CACHE = 'budget-control-v25';
+const CACHE = 'budget-control-v26';
+// Debe coincidir con el ?v= de index.html: así la página nueva nunca carga código o estilos viejos.
+const V = '26';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './cloud.js',
-  './faceid.js',
-  './cloud-config.js',
+  './styles.css?v=' + V,
+  './app.js?v=' + V,
+  './cloud.js?v=' + V,
+  './faceid.js?v=' + V,
+  './cloud-config.js?v=' + V,
   './manifest.webmanifest',
   './logo.png',
   './icon-64.png',
@@ -62,7 +64,8 @@ function cacheFirst(event) {
 // NET_TIMEOUT. Si tarda, se usa la copia guardada y la descarga sigue por detrás para la próxima vez.
 function networkFirst(event, isPage) {
   const req = event.request;
-  const net = fetch(req).then(res => saveCopy(req, res));
+  // no-cache: siempre preguntar al servidor si hay versión nueva (no usar la caché HTTP del navegador)
+  const net = fetch(req, { cache: 'no-cache' }).then(res => saveCopy(req, res));
   event.waitUntil(net.catch(() => null));
   const fallback = () => caches.match(req).then(r => r || (isPage ? caches.match('./index.html') : undefined));
 
