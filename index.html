@@ -71,7 +71,11 @@
       </div>
 
       <div class="form-group">
-        <span class="form-label">Categoría</span>
+        <div class="form-label-row">
+          <span class="form-label">Categoría</span>
+          <button type="button" id="txCatEditBtn" class="cat-edit-toggle" onclick="toggleTxCatEdit()" aria-pressed="false" aria-label="Editar categorías" title="Editar categorías">✏️</button>
+        </div>
+        <div id="txCatEditHint" class="form-hint hidden" style="margin-bottom:6px;">Toca una categoría para cambiar su nombre, emoji o color, o para eliminarla.</div>
         <div class="category-chips" id="txCategoryChips" role="radiogroup" aria-label="Categoría"></div>
         <input type="hidden" id="txCategory" value="Cliente Freelance">
       </div>
@@ -741,6 +745,7 @@
     </div>
     <form id="categoryForm" onsubmit="handleSaveCategory(event)">
       <input type="hidden" id="catEditId" value="">
+      <input type="hidden" id="catBase" value="">
       <input type="hidden" id="catColor" value="">
       <div class="form-row-2">
         <div class="form-group">
@@ -763,8 +768,10 @@
         <span class="form-label">Color</span>
         <div class="cat-color-grid" id="catColorPicker"></div>
       </div>
+      <div id="catEditHint" class="form-hint hidden" style="margin-bottom:8px;">Si cambias el nombre, los movimientos y presupuestos con esta categoría se actualizan solos.</div>
       <div id="catErrorMsg" class="lock-error-msg" role="alert" style="margin-bottom:6px;"></div>
       <button type="submit" class="btn-submit">Guardar Categoría</button>
+      <button type="button" id="catDeleteBtn" class="btn-delete hidden" onclick="deleteCategoryFromModal()">🗑️ Eliminar categoría</button>
     </form>
   </div>
 </div>

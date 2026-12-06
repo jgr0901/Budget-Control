@@ -41,9 +41,17 @@ const EXPENSE_CATEGORIES = [
 // Colores para las categorías propias
 const CAT_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#06b6d4', '#f59e0b', '#ec4899', '#ef4444', '#64748b'];
 // Categorías de fábrica + las que crea el usuario (S.customCats)
-function customCats(k) { return (S.customCats || []).filter(c => c.k === k); }
-function incomeCats() { return INCOME_CATEGORIES.concat(customCats('in')); }
-function expenseCats() { return EXPENSE_CATEGORIES.concat(customCats('out')); }
+// Una categoría de fábrica editada se guarda como propia con `base` = su nombre original y ocupa su lugar;
+// una de fábrica eliminada va a S.hiddenCats (lista de nombres originales).
+function customCats(k) { return (S.customCats || []).filter(c => c.k === k && !c.base); }
+function builtinCats(k) {
+  const hidden = S.hiddenCats || [];
+  return (k === 'in' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES)
+    .filter(c => !hidden.includes(c.name))
+    .map(c => (S.customCats || []).find(x => x.base === c.name) || c);
+}
+function incomeCats() { return builtinCats('in').concat(customCats('in')); }
+function expenseCats() { return builtinCats('out').concat(customCats('out')); }
 function catsFor(k) { return k === 'in' ? incomeCats() : expenseCats(); }
 
 // Ingresos que normalmente causan impuestos (se marcan por defecto)
@@ -69,7 +77,8 @@ function defaultState() {
     invoices: [],     // [{id, client, concept, a, issued, due, acct, cat, status, paidDate, txRef}]
     recurring: [],    // [{id, k, a, n, c, acct, freq, next, day, active}]
     budgets: {},      // {categoría: monto mensual}
-    customCats: [],   // [{id, k:'in'|'out', name, icon, color}] categorías creadas por el usuario
+    customCats: [],   // [{id, k:'in'|'out', name, icon, color, base?}] categorías creadas por el usuario (base = nombre de fábrica que reemplaza)
+    hiddenCats: [],   // nombres de categorías de fábrica que el usuario eliminó
     goals: [],        // [{id, name, target, saved, due}]
     settings: {
       taxEnabled: false,
@@ -230,7 +239,7 @@ function withUndo(msg, change) {
 }
 
 function catInfo(name) {
-  return INCOME_CATEGORIES.concat(EXPENSE_CATEGORIES, S.customCats || []).find(c => c.name === name)
+  return (S.customCats || []).concat(INCOME_CATEGORIES, EXPENSE_CATEGORIES).find(c => c.name === name)
     || (name === ADJUST_CATEGORY ? { icon: '✏️', color: '#64748b' } : { icon: '📌', color: '#64748b' });
 }
 
@@ -365,7 +374,7 @@ function normalizeState(raw) {
   const d = defaultState();
   const st = Object.assign(d, raw);
   st.settings = Object.assign(defaultState().settings, raw.settings || {});
-  ['cards', 'cashTx', 'tx', 'transfers', 'stocks', 'dividends', 'snaps', 'invoices', 'recurring', 'goals', 'customCats']
+  ['cards', 'cashTx', 'tx', 'transfers', 'stocks', 'dividends', 'snaps', 'invoices', 'recurring', 'goals', 'customCats', 'hiddenCats']
     .forEach(k => { if (!Array.isArray(st[k])) st[k] = []; });
   if (!st.budgets || typeof st.budgets !== 'object' || Array.isArray(st.budgets)) st.budgets = {};
 
@@ -435,8 +444,10 @@ function normalizeState(raw) {
   st.goals.forEach(g => { if (!g.id) g.id = uid(); g.target = num(g.target); g.saved = num(g.saved); });
   st.customCats = st.customCats.filter(c => c && c.name).map(c => ({
     id: c.id || 'cat_' + uid(), k: c.k === 'in' ? 'in' : 'out',
-    name: String(c.name).slice(0, 40), icon: String(c.icon || '📌').slice(0, 8), color: c.color || '#64748b'
+    name: String(c.name).slice(0, 40), icon: String(c.icon || '📌').slice(0, 8), color: c.color || '#64748b',
+    ...(c.base ? { base: String(c.base) } : {})
   }));
+  st.hiddenCats = st.hiddenCats.filter(n => typeof n === 'string');
 
   st.fx = num(st.fx) > 0 ? num(st.fx) : 17.42;
   st.gbmCashBase = num(st.gbmCashBase);
@@ -634,7 +645,8 @@ function removeMovement(src, id) {
 // IMPUESTOS
 // ==========================================
 function defaultTaxFor(cat) {
-  return S.settings.taxEnabled && TAXABLE_CATEGORIES.includes(cat) ? num(S.settings.taxRate) : 0;
+  const o = (S.customCats || []).find(c => c.name === cat && c.base);
+  return S.settings.taxEnabled && TAXABLE_CATEGORIES.includes(o ? o.base : cat) ? num(S.settings.taxRate) : 0;
 }
 function getTaxStats(year = today().substring(0, 4)) {
   let reserved = 0, paid = 0, monthReserved = 0;
@@ -2178,8 +2190,13 @@ function lastAcct() {
   try { id = localStorage.getItem(LAST_ACCT_KEY); } catch (e) {}
   return id === 'cash' || S.cards.some(c => c.id === id) ? id : null;
 }
+function toggleTxCatEdit() {
+  txCatEditing = !txCatEditing;
+  fillTxChips($('txType').value, $('txCategory').value, true);
+}
 function openTxModal(type = 'in', presetCat = null, editRec = null) {
   const editing = !!editRec;
+  txCatEditing = false;
   $('txType').value = type;
   $('txEditSrc').value = editing ? editRec.src : '';
   $('txEditId').value = editing ? editRec.id : '';
@@ -2233,8 +2250,27 @@ function catsByUse(type) {
     .sort((a, b) => b.n - a.n || a.i - b.i).map(x => x.c);
 }
 let txChipsAll = false;
+let txCatEditing = false;   // modo "editar categorías" (lápiz junto a CATEGORÍA)
 function fillTxChips(type, sel, showAll = false) {
   txChipsAll = showAll;
+  const editBtn = $('txCatEditBtn');
+  if (editBtn) {
+    editBtn.classList.toggle('active', txCatEditing);
+    editBtn.textContent = txCatEditing ? '✓ Listo' : '✏️';
+    editBtn.setAttribute('aria-pressed', String(txCatEditing));
+    editBtn.setAttribute('aria-label', txCatEditing ? 'Terminar de editar categorías' : 'Editar categorías');
+  }
+  const hint = $('txCatEditHint');
+  if (hint) hint.classList.toggle('hidden', !txCatEditing);
+  if (txCatEditing) {
+    $('txCategory').value = sel;
+    $('txCategoryChips').innerHTML = catsFor(type).map(c => `
+      <button type="button" class="cat-chip cat-chip-edit" data-id="${esc(c.id || '')}" data-cat="${esc(c.name)}" onclick="openCategoryModalFor('${type === 'in' ? 'in' : 'out'}', this.dataset.id, this.dataset.cat)" aria-label="Editar ${esc(c.name)}">
+        <span>${esc(c.icon)}</span><span>${esc(c.name)}</span><span class="cat-chip-pencil" aria-hidden="true">✏️</span>
+      </button>`).join('') +
+      `<button type="button" class="cat-chip cat-chip-add" onclick="openCategoryModal(null, $('txType').value)"><span>＋</span><span>Nueva categoría</span></button>`;
+    return;
+  }
   const ordered = catsByUse(type);
   let list = showAll ? catsFor(type).slice() : ordered.slice(0, TOP_CHIPS);
   if (sel && !list.find(c => c.name === sel)) list.push(ordered.find(c => c.name === sel) || { name: sel, icon: catInfo(sel).icon });
@@ -3347,18 +3383,30 @@ function categoriesSettingsHtml() {
       <p style="font-size:13px; color:var(--text-muted);">Además de las categorías de fábrica, crea las tuyas (ej. Gasolina, Mascotas, Cliente ABC). Si cambias el nombre, tus movimientos se actualizan solos.</p>
       ${group('out', 'Gastos')}
       ${group('in', 'Ingresos')}
+      <p class="form-hint" style="margin-top:10px;">También puedes editar o eliminar cualquier categoría (incluso las de fábrica) con el ✏️ junto a "Categoría" al registrar un movimiento.</p>
+      ${(S.hiddenCats || []).length ? `<button class="period-pill" style="margin-top:8px;" onclick="restoreBuiltinCats()">↩️ Restaurar ${S.hiddenCats.length} de fábrica eliminada${S.hiddenCats.length === 1 ? '' : 's'}</button>` : ''}
     </div>`;
 }
 
-function openCategoryModal(id = null, type = 'out') {
-  const c = id ? (S.customCats || []).find(x => x.id === id) : null;
-  $('catEditId').value = c ? c.id : '';
-  $('catModalTitle').textContent = c ? '✏️ Editar Categoría' : '🏷️ Nueva Categoría';
-  $('catType').value = c ? c.k : (type === 'in' ? 'in' : 'out');
-  $('catType').disabled = !!c;
+// Abre el editor para cualquier categoría: propia (id) o de fábrica (por nombre)
+function openCategoryModalFor(k, id, name) {
+  if (id) return openCategoryModal(id);
+  const b = (k === 'in' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).find(c => c.name === name);
+  if (b) openCategoryModal(null, k, b);
+}
+function openCategoryModal(id = null, type = 'out', builtin = null) {
+  const c = id ? (S.customCats || []).find(x => x.id === id) : builtin;
+  const editing = !!c;
+  $('catEditId').value = c && c.id ? c.id : '';
+  $('catBase').value = builtin ? builtin.name : '';
+  $('catModalTitle').textContent = editing ? '✏️ Editar Categoría' : '🏷️ Nueva Categoría';
+  $('catType').value = c && c.k ? c.k : (type === 'in' ? 'in' : 'out');
+  $('catType').disabled = editing;
   $('catName').value = c ? c.name : '';
   $('catIcon').value = c ? c.icon : '';
   $('catErrorMsg').textContent = '';
+  $('catDeleteBtn').classList.toggle('hidden', !editing);
+  $('catEditHint').classList.toggle('hidden', !editing);
   const color = c ? c.color : CAT_COLORS[(S.customCats || []).length % CAT_COLORS.length];
   $('catColor').value = color;
   $('catColorPicker').innerHTML = CAT_COLORS.map(col => `
@@ -3380,38 +3428,71 @@ function renameCategoryEverywhere(oldName, newName) {
 function handleSaveCategory(e) {
   e.preventDefault();
   const id = $('catEditId').value;
+  const base = $('catBase').value;
   const k = $('catType').value === 'in' ? 'in' : 'out';
   const name = $('catName').value.trim().replace(/\s+/g, ' ');
   const icon = $('catIcon').value.trim() || '📌';
   const color = $('catColor').value || '#64748b';
   const err = $('catErrorMsg');
   if (!name) { err.textContent = 'Escribe un nombre.'; return; }
-  const taken = INCOME_CATEGORIES.concat(EXPENSE_CATEGORIES, S.customCats || [])
-    .some(c => c.id !== id && c.name.toLowerCase() === name.toLowerCase());
+  const taken = incomeCats().concat(expenseCats())
+    .some(c => !(id && c.id === id) && !(base && !c.id && c.name === base) && c.name.toLowerCase() === name.toLowerCase());
   if (taken || name === ADJUST_CATEGORY) { err.textContent = 'Ya existe una categoría con ese nombre.'; return; }
   if (!Array.isArray(S.customCats)) S.customCats = [];
+  const wasSelected = $('txCategory').value;
+  let oldName = null;
   if (id) {
     const c = S.customCats.find(x => x.id === id);
     if (!c) return;
+    oldName = c.name;
     renameCategoryEverywhere(c.name, name);
     Object.assign(c, { name, icon, color });
+  } else if (base) {
+    // Editar una de fábrica: se guarda como propia que ocupa su lugar
+    oldName = base;
+    renameCategoryEverywhere(base, name);
+    S.customCats.push({ id: 'cat_' + uid(), k, name, icon, color, base });
   } else {
     S.customCats.push({ id: 'cat_' + uid(), k, name, icon, color });
   }
   saveState();
   closeModal('categoryModal');
   render();
-  // Si se creó desde el formulario de movimiento, dejarla seleccionada ahí
-  if (!id && $('txModal').classList.contains('open') && $('txType').value === k) fillTxChips(k, name);
-  toast(id ? '✏️ Categoría actualizada' : '🏷️ Categoría creada');
+  // Refrescar el formulario de movimiento si está abierto (nueva: dejarla seleccionada; renombrada: seguir seleccionada)
+  if ($('txModal').classList.contains('open') && $('txType').value === k) {
+    const sel = oldName === null ? name : (wasSelected === oldName ? name : wasSelected);
+    fillTxChips(k, sel, txChipsAll || txCatEditing);
+  }
+  toast(oldName !== null ? '✏️ Categoría actualizada' : '🏷️ Categoría creada');
 }
-function deleteCategory(id) {
-  const c = (S.customCats || []).find(x => x.id === id);
-  if (!c) return;
-  withUndo(`🗑️ Categoría "${c.name}" eliminada (tus movimientos conservan el nombre)`, () => {
-    S.customCats = S.customCats.filter(x => x.id !== id);
-    delete S.budgets[c.name];
+// Elimina una categoría (propia o de fábrica). Los movimientos que ya la usan conservan su nombre.
+function deleteCategory(id, baseName = null) {
+  const c = id ? (S.customCats || []).find(x => x.id === id) : null;
+  const base = c ? c.base : baseName;
+  const name = c ? c.name : baseName;
+  if (!name) return;
+  const k = c ? c.k : (INCOME_CATEGORIES.some(x => x.name === baseName) ? 'in' : 'out');
+  if (catsFor(k).length <= 1) { toast('⚠️ Debe quedar al menos una categoría'); return; }
+  withUndo(`🗑️ Categoría "${name}" eliminada (tus movimientos conservan el nombre)`, () => {
+    if (c) S.customCats = S.customCats.filter(x => x.id !== id);
+    if (base) {
+      if (!Array.isArray(S.hiddenCats)) S.hiddenCats = [];
+      if (!S.hiddenCats.includes(base)) S.hiddenCats.push(base);
+    }
+    delete S.budgets[name];
   });
+  if ($('txModal').classList.contains('open') && $('txType').value === k) {
+    const sel = $('txCategory').value;
+    fillTxChips(k, sel === name ? catsFor(k)[0].name : sel, txChipsAll || txCatEditing);
+  }
+}
+function deleteCategoryFromModal() {
+  const id = $('catEditId').value, base = $('catBase').value;
+  closeModal('categoryModal');
+  deleteCategory(id || null, id ? null : base);
+}
+function restoreBuiltinCats() {
+  withUndo('↩️ Categorías de fábrica restauradas', () => { S.hiddenCats = []; });
 }
 
 function setBudget(catIdx, val) {

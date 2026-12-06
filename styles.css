@@ -2060,3 +2060,22 @@ a.mini-btn { display: inline-block; text-decoration: none; }
   font-weight: 800;
   cursor: pointer;
 }
+
+/* Lápiz para editar categorías en el formulario de movimiento */
+.form-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.form-label-row .form-label { margin-bottom: 0; }
+.cat-edit-toggle {
+  background: var(--surface-subtle);
+  border: 1px solid var(--card-border);
+  color: var(--text-main);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 4px 10px;
+  min-height: 30px;
+  cursor: pointer;
+}
+.cat-edit-toggle.active { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+.cat-chip-edit { border-style: dashed; }
+.cat-chip-pencil { font-size: 11px; opacity: .75; }
