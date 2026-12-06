@@ -1,7 +1,7 @@
 // Service worker: permite usar la app sin internet y que abra rápido aunque la señal sea mala.
-const CACHE = 'budget-control-v26';
+const CACHE = 'budget-control-v27';
 // Debe coincidir con el ?v= de index.html: así la página nueva nunca carga código o estilos viejos.
-const V = '26';
+const V = '27';
 const ASSETS = [
   './',
   './index.html',
