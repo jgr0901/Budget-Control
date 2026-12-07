@@ -2241,13 +2241,25 @@ function lastCat(type) {
   try { n = localStorage.getItem(LAST_CAT_KEY + type); } catch (e) {}
   return n && catsFor(type).some(c => c.name === n) ? n : null;
 }
-// Categorías ordenadas por uso en los últimos 120 días (las que no se usan quedan en su orden de siempre)
+// Categorías ordenadas de la más usada a la menos usada. El orden se fija por mes: cuenta los
+// movimientos del mes anterior (así no brinca mientras registras); empates: mes actual, últimos 120 días
+// y luego su orden de siempre.
 function catsByUse(type) {
+  const now = new Date();
+  const thisMonth = iso(new Date(now.getFullYear(), now.getMonth(), 1)).slice(0, 7);
+  const prevMonth = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
   const since = iso(new Date(Date.now() - 120 * 86400000));
-  const count = {};
-  S.tx.concat(S.cashTx).forEach(m => { if (m.k === type && m.d >= since) count[m.c] = (count[m.c] || 0) + 1; });
-  return catsFor(type).map((c, i) => ({ c, i, n: count[c.name] || 0 }))
-    .sort((a, b) => b.n - a.n || a.i - b.i).map(x => x.c);
+  const prev = {}, cur = {}, recent = {};
+  const add = (o, k) => { o[k] = (o[k] || 0) + 1; };
+  S.tx.concat(S.cashTx).forEach(m => {
+    if (m.k !== type || !m.d) return;
+    const mo = m.d.slice(0, 7);
+    if (mo === prevMonth) add(prev, m.c);
+    if (mo === thisMonth) add(cur, m.c);
+    if (m.d >= since) add(recent, m.c);
+  });
+  return catsFor(type).map((c, i) => ({ c, i, p: prev[c.name] || 0, m: cur[c.name] || 0, r: recent[c.name] || 0 }))
+    .sort((a, b) => b.p - a.p || b.m - a.m || b.r - a.r || a.i - b.i).map(x => x.c);
 }
 let txChipsAll = false;
 let txCatEditing = false;   // modo "editar categorías" (lápiz junto a CATEGORÍA)
@@ -2264,7 +2276,7 @@ function fillTxChips(type, sel, showAll = false) {
   if (hint) hint.classList.toggle('hidden', !txCatEditing);
   if (txCatEditing) {
     $('txCategory').value = sel;
-    $('txCategoryChips').innerHTML = catsFor(type).map(c => `
+    $('txCategoryChips').innerHTML = catsByUse(type).map(c => `
       <button type="button" class="cat-chip cat-chip-edit" data-id="${esc(c.id || '')}" data-cat="${esc(c.name)}" onclick="openCategoryModalFor('${type === 'in' ? 'in' : 'out'}', this.dataset.id, this.dataset.cat)" aria-label="Editar ${esc(c.name)}">
         <span>${esc(c.icon)}</span><span>${esc(c.name)}</span><span class="cat-chip-pencil" aria-hidden="true">✏️</span>
       </button>`).join('') +
@@ -2272,7 +2284,7 @@ function fillTxChips(type, sel, showAll = false) {
     return;
   }
   const ordered = catsByUse(type);
-  let list = showAll ? catsFor(type).slice() : ordered.slice(0, TOP_CHIPS);
+  let list = showAll ? ordered.slice() : ordered.slice(0, TOP_CHIPS);
   if (sel && !list.find(c => c.name === sel)) list.push(ordered.find(c => c.name === sel) || { name: sel, icon: catInfo(sel).icon });
   const hiddenCount = catsFor(type).length - list.length;
   $('txCategory').value = sel;
