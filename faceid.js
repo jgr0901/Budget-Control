@@ -224,6 +224,19 @@ async function unlockWithFaceId() {
   finally { faceIdAttempt = false; }
 }
 
+// Confirmar identidad con Face ID (p. ej. para mostrar los montos). true si pasó; lanza error si falló o se canceló.
+async function faceIdVerify() {
+  const d = faceIdData();
+  if (!d || !faceIdSupported()) return false;
+  if (faceIdBusy) throw new Error('busy');
+  faceIdBusy = true;
+  try {
+    const prf = await faceIdGetPrf(d.credId, d.salt, d.transports);
+    await decryptText(await prfToKey(prf), d.iv, d.ct);
+    return true;
+  } finally { faceIdBusy = false; }
+}
+
 // La contraseña guardada ya no abre la bóveda (se cambió en otro dispositivo): desactivar
 function faceIdOnWrongPassword() {
   if (!faceIdAttempt) return false;

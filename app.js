@@ -268,11 +268,38 @@ function setThemePref(p) {
   render();
 }
 
-function toggleAmounts() {
-  hideAmounts = !hideAmounts;
+function setAmountsHidden(hide) {
+  hideAmounts = hide;
   try { localStorage.setItem(HIDE_KEY, hideAmounts ? '1' : '0'); } catch (e) {}
   render();
   toast(hideAmounts ? '🙈 Montos ocultos' : '👁️ Montos visibles');
+}
+
+// Ocultar no pide nada. Mostrar pide Face ID (si está activado) o la contraseña de la app.
+async function toggleAmounts() {
+  if (!hideAmounts) { setAmountsHidden(true); return; }
+  const vault = readVault();
+  // Sin contraseña en la app no hay nada que pedir
+  if (session.plain || !vault || vault.plain || !hasCrypto) { setAmountsHidden(false); return; }
+  if (typeof faceIdVerify === 'function' && faceIdEnabled()) {
+    try {
+      if (await faceIdVerify()) { setAmountsHidden(false); return; }
+    } catch (x) {
+      console.warn('Face ID mostrar montos:', x);
+    }
+  }
+  askPassword({
+    title: '🔐 Mostrar montos',
+    text: 'Escribe la contraseña de la app para ver los montos.',
+    onSubmit: async pass => {
+      try {
+        const key = await deriveKey(pass, b64ToBuf(vault.salt), vault.iter || PBKDF2_ITER);
+        await decryptText(key, vault.iv, vault.ct);
+      } catch (x) { return false; }
+      setTimeout(() => setAmountsHidden(false), 0);
+      return true;
+    }
+  });
 }
 
 function toggleTheme() {
